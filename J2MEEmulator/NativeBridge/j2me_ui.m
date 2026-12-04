@@ -12,6 +12,8 @@
 #include "jvm.h"
 #include "jvm_util.h"
 #include <stdio.h>
+#include <pthread.h>
+#include <string.h>
 
 // ============================================================
 // Form builder state — accumulated by Java calls, flushed on show
@@ -55,6 +57,48 @@ static j2me_ui_callback g_ui_callback = NULL;
 
 void j2me_ui_set_callback(j2me_ui_callback callback) {
     g_ui_callback = callback;
+}
+
+// ---- text hand-off (spec 051 R10) ----
+static j2me_text_callback g_text_callback = NULL;
+static pthread_mutex_t g_text_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_text_answer[4096] = "";
+
+void j2me_ui_set_text_callback(j2me_text_callback callback) { g_text_callback = callback; }
+
+void j2me_ui_submit_text(int accepted, const char *utf8) {
+    pthread_mutex_lock(&g_text_lock);
+    snprintf(g_text_answer, sizeof(g_text_answer), "%s", accepted && utf8 ? utf8 : "");
+    pthread_mutex_unlock(&g_text_lock);
+    j2me_input_post_text(accepted);
+}
+
+// NativeBridge.requestText(String text, int maxSize)
+static s32 n_requestText(Runtime *runtime, JClass *clazz) {
+    JniEnv *env = runtime->jnienv;
+    Instance *jtext = env->localvar_getRefer(runtime->localvar, 0);
+    s32 maxSize = env->localvar_getInt(runtime->localvar, 1);
+    char text[4096] = "";
+    if (jtext) {
+        Utf8String *u = utf8_create();
+        env->jstring_2_utf8(jtext, u, runtime);
+        snprintf(text, sizeof(text), "%s", utf8_cstr(u));
+        utf8_destroy(u);
+    }
+    if (g_text_callback) g_text_callback(text, maxSize);
+    return RUNTIME_STATUS_NORMAL;
+}
+
+// NativeBridge.takeText() -> String: the host's last answer
+static s32 n_takeText(Runtime *runtime, JClass *clazz) {
+    JniEnv *env = runtime->jnienv;
+    char text[4096];
+    pthread_mutex_lock(&g_text_lock);
+    snprintf(text, sizeof(text), "%s", g_text_answer);
+    pthread_mutex_unlock(&g_text_lock);
+    Instance *jstr = env->jstring_create_cstr(text, runtime);
+    env->push_ref(runtime->stack, jstr);
+    return RUNTIME_STATUS_NORMAL;
 }
 
 // ============================================================
@@ -287,6 +331,8 @@ static java_native_method j2me_ui_methods[] = {
     {CLS, "setListType",      "(I)V",                                            n_setListType},
     {CLS, "setAlertText",     "(Ljava/lang/String;I)V",                          n_setAlertText},
     {CLS, "platformRequest",  "(Ljava/lang/String;)V",                           n_platformRequest},
+    {CLS, "requestText",      "(Ljava/lang/String;I)V",                          n_requestText},
+    {CLS, "takeText",         "()Ljava/lang/String;",                            n_takeText},
 };
 
 #undef CLS

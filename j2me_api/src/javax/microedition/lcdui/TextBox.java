@@ -23,4 +23,16 @@ public class TextBox extends Screen {
     public void delete(int offset, int length) { }
     public int getCaretPosition() { return text.length(); }
     public void setInitialInputMode(String characterSubset) { }
+
+    /** The host shows the commands and the text; the app's dialog edits the text (Display asks for it). */
+    public void showNative() {
+        NativeBridge.formBegin(getTitle(), 3); // type 3 = textbox
+        NativeBridge.formAddTextField("", text, maxSize, constraints);
+        java.util.ArrayList<Command> cmds = getCommands();
+        for (int i = 0; i < cmds.size(); i++) {
+            Command c = cmds.get(i);
+            NativeBridge.formAddCommand(c.getLabel(), c.getCommandType(), c.getPriority(), i);
+        }
+        NativeBridge.formShow();
+    }
 }

@@ -60,6 +60,10 @@ public class NativeBridge {
     public static native void heartbeat();
     public static native void pauseAck();
 
+    // Text hand-off (spec 051 R10): the host's dialog answers a TextBox/TextField; takeText returns the answer
+    public static native void requestText(String text, int maxSize);
+    public static native String takeText();
+
     // UI (Forms/Lists/Alerts)
     public static native void formBegin(String title, int type);
     public static native void formAddStringItem(String label, String text, int appearance);

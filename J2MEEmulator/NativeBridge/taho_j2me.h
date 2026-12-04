@@ -38,6 +38,8 @@ int  jvm_bridge_session(void); // the current session number, 0 when none is run
 // While running (any thread)
 void jvm_bridge_set_muted(int muted); // every player, at once
 void jvm_bridge_set_screen(int width, int height); // a running game: sizes outside 96..1024 are ignored
+// The host's answer to a text_request callback (a game's TextBox/TextField): accepted 0 cancels. Any thread.
+void jvm_bridge_submit_text(int accepted, const char *utf8);
 void jvm_bridge_post_heartbeat(void); // queues an event; the game's event thread answers it through the heartbeat callback
 // Pause: hideNotify + pauseApp (waits up to 500 ms), then audio pause and every Java thread suspended; the reverse on 0.
 // Idempotent. Blocks while it waits: call it off the main thread.
@@ -72,6 +74,7 @@ void j2me_input_reset(void);
 #define J2ME_UI_COMMAND_ACTION   10
 #define J2ME_UI_LIST_SELECT      11
 #define J2ME_UI_ALERT_DISMISSED  12
+#define J2ME_UI_FIELD_ACTIVATED  13 // a text field of the shown form was tapped; keyCode = item index
 #define J2ME_UI_ACTION_SHOW_CANVAS    1
 #define J2ME_UI_ACTION_SHOW_FORM      2
 #define J2ME_UI_ACTION_SHOW_LIST      3

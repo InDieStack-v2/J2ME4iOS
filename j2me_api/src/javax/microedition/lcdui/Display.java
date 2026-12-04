@@ -68,6 +68,10 @@ public class Display {
             ((List) d).showNative();
         } else if (d instanceof Alert) {
             ((Alert) d).showNative();
+        } else if (d instanceof TextBox) {
+            TextBox tb = (TextBox) d;
+            tb.showNative();
+            askForText(tb, tb.getString(), tb.getMaxSize());
         }
 
         if (old instanceof Canvas && old != d) {
@@ -167,6 +171,10 @@ public class Display {
                 } else if (type == 12 && current instanceof Alert) {
                     Alert alert = (Alert) current;
                     if (alert.nextDisplayable != null) setCurrent(alert.nextDisplayable);
+                } else if (type == 13) {
+                    fieldActivated(nativeEvent[3]);
+                } else if (type == 24) {
+                    textAnswered(nativeEvent[3] != 0);
                 } else if (type == 20) {
                     // Heartbeat: answered by the game's own event thread, so a frozen game stops answering
                     Display.eventQueue.postEvent(RunnableEvent.getInstance(HEARTBEAT));
@@ -255,6 +263,49 @@ public class Display {
         if (current == null) return;
         current.setVirtualSize(w, h);
         if (current instanceof Canvas) ((Canvas) current).applyVirtualSize();
+    }
+
+    // The shown TextBox or TextField the host is asking the player to type into (one request at a time).
+    private Object textTarget;
+
+    private void askForText(Object target, String text, int maxSize) {
+        textTarget = target;
+        NativeBridge.requestText(text, maxSize);
+    }
+
+    /** A text field of the shown Form (or the TextBox's own) was tapped in the host's view. */
+    private void fieldActivated(int index) {
+        if (current instanceof TextBox) {
+            TextBox tb = (TextBox) current;
+            askForText(tb, tb.getString(), tb.getMaxSize());
+        } else if (current instanceof Form && index >= 0 && index < ((Form) current).size()) {
+            Item item = ((Form) current).get(index);
+            if (item instanceof TextField) askForText(item, ((TextField) item).getString(), ((TextField) item).getMaxSize());
+        }
+    }
+
+    /** The host answered: accepted sets the text (cut to the maximum size); cancelled changes nothing. */
+    private void textAnswered(boolean accepted) {
+        Object target = textTarget;
+        textTarget = null;
+        if (!accepted || target == null) return;
+        String text = NativeBridge.takeText();
+        if (target instanceof TextBox) {
+            TextBox tb = (TextBox) target;
+            tb.setString(cut(text, tb.getMaxSize()));
+            if (current == tb) tb.showNative();
+        } else if (target instanceof TextField) {
+            TextField tf = (TextField) target;
+            tf.setString(cut(text, tf.getMaxSize()));
+            if (tf.owner instanceof Form) {
+                ((Form) tf.owner).notifyItemStateChanged(tf);
+                if (current == tf.owner) ((Form) tf.owner).showNative();
+            }
+        }
+    }
+
+    private static String cut(String text, int max) {
+        return text != null && max > 0 && text.length() > max ? text.substring(0, max) : text;
     }
 
     private void resumeGame() {

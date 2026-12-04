@@ -51,12 +51,22 @@ static void ui_trampoline(int action, const char *data) {
     if (g_cb_set && g_cb.ui) g_cb.ui(atomic_load(&g_session), action, data);
 }
 
+static void text_trampoline(const char *utf8, int max_length) {
+    if (g_cb_set && g_cb.text_request) g_cb.text_request(atomic_load(&g_session), utf8, max_length);
+}
+
+void jvm_bridge_submit_text(int accepted, const char *utf8) {
+    if (!atomic_load(&g_session)) return;
+    j2me_ui_submit_text(accepted, utf8);
+}
+
 void jvm_bridge_set_callbacks(const j2me_host_callbacks *callbacks) {
     if (!callbacks) return;
     g_cb = *callbacks;
     g_cb_set = 1;
     j2me_render_set_flush_callback(frame_trampoline);
     j2me_ui_set_callback(ui_trampoline);
+    j2me_ui_set_text_callback(text_trampoline);
 }
 
 /* 3D supersampling scale — shared by M3G (reads directly) and MC3D (via system property) */

@@ -89,6 +89,10 @@ void j2me_input_post_control(int type) {
     enqueue_event(type, 0, 0, 0);
 }
 
+void j2me_input_post_text(int accepted) {
+    enqueue_event(J2ME_INPUT_TEXT, 0, 0, accepted ? 1 : 0);
+}
+
 void j2me_input_post_screen(int width, int height) {
     enqueue_event(J2ME_INPUT_SCREEN, width, height, 0);
 }
