@@ -9,6 +9,8 @@
 #include "j2me_audio.h"
 #include "jvm.h"
 #include "jvm_util.h"
+#include "jvm_bridge.h"
+#import <objc/runtime.h>
 #include <stdio.h>
 
 // ============================================================
@@ -34,28 +36,15 @@ static void ensureAudioSession(void) {
 // ============================================================
 
 static NSURL *getSoundFontURL(void) {
-    static NSURL *url = nil;
-    if (!url) {
-        // Try various subdirectory locations
-        url = [[NSBundle mainBundle] URLForResource:@"gs_instruments" withExtension:@"sf2"];
-        if (!url) {
-            url = [[NSBundle mainBundle] URLForResource:@"gs_instruments" withExtension:@"sf2"
-                                           subdirectory:@"sound_fonts"];
-        }
-        if (!url) {
-            url = [[NSBundle mainBundle] URLForResource:@"gs_instruments" withExtension:@"sf2"
-                                           subdirectory:@"Resources/sound_fonts"];
-        }
-        if (!url) {
-            // Brute-force search
-            NSString *path = [[NSBundle mainBundle] pathForResource:@"gs_instruments" ofType:@"sf2"];
-            if (path) url = [NSURL fileURLWithPath:path];
-        }
-        if (!url) {
-            printf("[J2ME Audio] WARNING: gs_instruments.sf2 not found in bundle!\n");
-        }
+    // The module's Runtime resource folder (res_root), not the app bundle's own paths as in JarBox.
+    const char *root = jvm_bridge_res_root();
+    if (!root) return nil;
+    NSString *path = [[NSString stringWithUTF8String:root] stringByAppendingPathComponent:@"gs_instruments.sf2"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        jvm_bridge_log("audio: SoundFont missing");
+        return nil;
     }
-    return url;
+    return [NSURL fileURLWithPath:path];
 }
 
 // ============================================================
@@ -117,10 +106,72 @@ static void untrack_midi_player(AVMIDIPlayer *player) {
     }
 }
 
+// ---- mute and pause (spec 051 R11, R7) ----
+
+static BOOL g_muted = NO;
+static char kGameVolumeKey;              // the volume the game asked for (the player's own is 0 while muted)
+static NSMutableSet *g_midi_intent = nil;   // MIDI players the game has started and not stopped
+static NSMutableSet *g_paused_audio = nil;  // players paused by j2me_audio_pause_all
+static NSMutableSet *g_paused_midi = nil;
+
+static float game_volume(AVAudioPlayer *p) {
+    NSNumber *v = objc_getAssociatedObject(p, &kGameVolumeKey);
+    return v ? v.floatValue : 1.0f;
+}
+
+static void apply_volume(AVAudioPlayer *p) { p.volume = g_muted ? 0.0f : game_volume(p); }
+
+static void midi_play_if_audible(AVMIDIPlayer *p) {
+    if (!g_muted) [p play:nil];
+}
+
+void j2me_audio_set_muted(int muted) {
+    @synchronized ([AVAudioSession class]) {
+        g_muted = muted != 0;
+        for (AVAudioPlayer *p in [g_active_audio_players copy]) apply_volume(p);
+        for (AVMIDIPlayer *p in [g_active_midi_players copy]) {
+            if (g_muted) {
+                if (p.isPlaying) [p stop];
+            } else if ([g_midi_intent containsObject:p] && !p.isPlaying && p.currentPosition < p.duration) {
+                [p play:nil];
+            }
+        }
+    }
+}
+
+void j2me_audio_pause_all(void) {
+    @synchronized ([AVAudioSession class]) {
+        if (!g_paused_audio) g_paused_audio = [NSMutableSet new];
+        if (!g_paused_midi) g_paused_midi = [NSMutableSet new];
+        for (AVAudioPlayer *p in [g_active_audio_players copy]) {
+            if (p.isPlaying) { [p pause]; [g_paused_audio addObject:p]; }
+        }
+        for (AVMIDIPlayer *p in [g_active_midi_players copy]) {
+            if (p.isPlaying) { [p stop]; [g_paused_midi addObject:p]; }
+        }
+    }
+}
+
+void j2me_audio_resume_all(void) {
+    @synchronized ([AVAudioSession class]) {
+        for (AVAudioPlayer *p in [g_paused_audio copy]) {
+            if ([g_active_audio_players containsObject:p]) [p play];
+        }
+        for (AVMIDIPlayer *p in [g_paused_midi copy]) {
+            if ([g_active_midi_players containsObject:p]) midi_play_if_audible(p);
+        }
+        [g_paused_audio removeAllObjects];
+        [g_paused_midi removeAllObjects];
+    }
+}
+
 void j2me_audio_stop_all(void) {
     NSSet *midiSnapshot = nil;
 
     @synchronized ([AVAudioSession class]) {
+        [g_midi_intent removeAllObjects];
+        [g_paused_audio removeAllObjects];
+        [g_paused_midi removeAllObjects];
         if (g_active_audio_players) {
             for (AVAudioPlayer *p in [g_active_audio_players copy]) {
                 [p stop];
@@ -154,7 +205,7 @@ void j2me_audio_stop_all(void) {
         }
     }
 
-    printf("[J2ME Audio] All players stopped and released\n");
+    
 }
 
 // ============================================================
@@ -183,6 +234,7 @@ static s32 n_audioCreatePlayer(Runtime *runtime, JClass *clazz) {
 
     player.delegate = getAudioDelegate();
     [player prepareToPlay];
+    apply_volume(player); // 0 when started while muted
     // Prevent ARC from releasing — bridge retain
     CFRetain((__bridge CFTypeRef)player);
     track_audio_player(player);
@@ -242,7 +294,8 @@ static s32 n_audioSetVolume(Runtime *runtime, JClass *clazz) {
     memcpy(&volume, &bits, sizeof(float));
     if (handle) {
         AVAudioPlayer *player = (__bridge AVAudioPlayer *)(void *)(intptr_t)handle;
-        player.volume = volume;
+        objc_setAssociatedObject(player, &kGameVolumeKey, @(volume), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        apply_volume(player);
     }
     return RUNTIME_STATUS_NORMAL;
 }
@@ -310,7 +363,11 @@ static s32 n_audioMidiStart(Runtime *runtime, JClass *clazz) {
     s64 handle = env->localvar_getLong_2slot(runtime->localvar, 0);
     if (handle) {
         AVMIDIPlayer *player = (__bridge AVMIDIPlayer *)(void *)(intptr_t)handle;
-        [player play:nil];
+        @synchronized ([AVAudioSession class]) {
+            if (!g_midi_intent) g_midi_intent = [NSMutableSet new];
+            [g_midi_intent addObject:player];
+        }
+        midi_play_if_audible(player);
     }
     return RUNTIME_STATUS_NORMAL;
 }
@@ -320,6 +377,7 @@ static s32 n_audioMidiStop(Runtime *runtime, JClass *clazz) {
     s64 handle = env->localvar_getLong_2slot(runtime->localvar, 0);
     if (handle) {
         AVMIDIPlayer *player = (__bridge AVMIDIPlayer *)(void *)(intptr_t)handle;
+        @synchronized ([AVAudioSession class]) { [g_midi_intent removeObject:player]; }
         [player stop];
     }
     return RUNTIME_STATUS_NORMAL;
@@ -330,6 +388,7 @@ static s32 n_audioMidiClose(Runtime *runtime, JClass *clazz) {
     s64 handle = env->localvar_getLong_2slot(runtime->localvar, 0);
     if (handle) {
         AVMIDIPlayer *player = (__bridge AVMIDIPlayer *)(void *)(intptr_t)handle;
+        @synchronized ([AVAudioSession class]) { [g_midi_intent removeObject:player]; }
         [player stop];
         untrack_midi_player(player);
         CFRelease((__bridge CFTypeRef)player);

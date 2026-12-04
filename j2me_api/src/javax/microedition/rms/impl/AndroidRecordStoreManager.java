@@ -48,14 +48,46 @@ public class AndroidRecordStoreManager implements RecordStoreManager {
 
 	private final static Object NULL_STORE = new Object();
 
+	// Every write goes to a temporary file in the same folder and is renamed over the target, so a crash or a full disk
+	// mid-write keeps the earlier file (spec 051 edge cases).
+	private final static String TEMP_PREFIX = ".tmp-";
+
+	private interface Body {
+		void write(DataOutputStream dos) throws IOException;
+	}
+
+	private static RecordStoreException failure(IOException e) {
+		String m = String.valueOf(e.getMessage());
+		return m.indexOf("pace") >= 0 || m.indexOf("quota") >= 0
+				? new javax.microedition.rms.RecordStoreFullException(m) : new RecordStoreException(m);
+	}
+
+	private static void writeAtomic(String fileName, Body body) throws IOException {
+		File dir = new File(getDataDir());
+		File temp = new File(dir, TEMP_PREFIX + fileName);
+		File target = new File(dir, fileName);
+		boolean done = false;
+		try {
+			try (FileOutputStream fos = new FileOutputStream(temp); DataOutputStream dos = new DataOutputStream(fos)) {
+				body.write(dos);
+				dos.flush();
+				fos.getFD().sync();
+			}
+			if (!temp.renameTo(target)) throw new IOException("cannot replace " + fileName);
+			done = true;
+		} finally {
+			if (!done) temp.delete();
+		}
+	}
+
 	private Map<String, Object> recordStores = null;
 
 	private static String getDataDir() {
 		String root = System.getProperty("app.save.root");
 		if (root == null) root = ".";
-		String dir = root + "/rms";
-		new File(dir).mkdirs();
-		return dir;
+		// The save root itself, as AppClassLoader.getDataDir() gives on Android: that is the layout src/lib/rmsConvert.ts converts.
+		new File(root).mkdirs();
+		return root;
 	}
 
 	private static String sanitizeName(String name) {
@@ -73,7 +105,10 @@ public class AndroidRecordStoreManager implements RecordStoreManager {
 			String[] list = new File(getDataDir()).list();
 			if (list != null) {
 				for (String fileName : list) {
-					if (fileName.endsWith(RECORD_STORE_HEADER_SUFFIX)) {
+					if (fileName.startsWith(TEMP_PREFIX)) {
+						// left by a write a crash interrupted; the file it was replacing is intact
+						new File(getDataDir(), fileName).delete();
+					} else if (fileName.endsWith(RECORD_STORE_HEADER_SUFFIX)) {
 						recordStores.put(fileName.substring(0,
 								fileName.length() - RECORD_STORE_HEADER_SUFFIX.length()), NULL_STORE);
 					}
@@ -231,8 +266,12 @@ public class AndroidRecordStoreManager implements RecordStoreManager {
 	private synchronized void deleteFromDisk(RecordStoreImpl recordStore, int recordId)
 			throws RecordStoreException {
 		String headerName = getHeaderFileName(recordStore.getName());
-		try (DataOutputStream dos = new DataOutputStream(new FileOutputStream(new File(getDataDir(), headerName)))) {
-			recordStore.writeHeader(dos);
+		try {
+			writeAtomic(headerName, new Body() {
+				public void write(DataOutputStream dos) throws IOException {
+					recordStore.writeHeader(dos);
+				}
+			});
 		} catch (IOException e) {
 			System.out.println("RecordStore.saveToDisk: ERROR writing object to " + headerName + ": " + e.getMessage());
 			throw new RecordStoreException(e.getMessage());
@@ -247,20 +286,28 @@ public class AndroidRecordStoreManager implements RecordStoreManager {
 	private synchronized void saveToDisk(RecordStoreImpl recordStore, int recordId)
 			throws RecordStoreException {
 		String headerName = getHeaderFileName(recordStore.getName());
-		try (DataOutputStream dos = new DataOutputStream(new FileOutputStream(new File(getDataDir(), headerName)))) {
-			recordStore.writeHeader(dos);
+		try {
+			writeAtomic(headerName, new Body() {
+				public void write(DataOutputStream dos) throws IOException {
+					recordStore.writeHeader(dos);
+				}
+			});
 		} catch (IOException e) {
 			System.out.println("RecordStore.saveToDisk: ERROR writing object to " + headerName + ": " + e.getMessage());
-			throw new RecordStoreException(e.getMessage());
+			throw failure(e);
 		}
 
 		if (recordId != -1) {
 			String recordName = getRecordFileName(recordStore.getName(), recordId);
-			try (DataOutputStream dos = new DataOutputStream(new FileOutputStream(new File(getDataDir(), recordName)))) {
-				recordStore.writeRecord(dos, recordId);
+			try {
+				writeAtomic(recordName, new Body() {
+					public void write(DataOutputStream dos) throws IOException {
+						recordStore.writeRecord(dos, recordId);
+					}
+				});
 			} catch (IOException e) {
 				System.out.println("RecordStore.saveToDisk: ERROR writing object to " + recordName + ": " + e.getMessage());
-				throw new RecordStoreException(e.getMessage());
+				throw failure(e);
 			}
 		}
 	}

@@ -35,6 +35,16 @@ int  jvm_bridge_destroy(int wait_ms);
 void jvm_bridge_request_stop(void);
 int  jvm_bridge_session(void); // the current session number, 0 when none is running
 
+// While running (any thread)
+void jvm_bridge_set_muted(int muted); // every player, at once
+
+// ---- Preparing a game (jvm_bridge.c; no JVM needed, any thread) ----
+// Reads META-INF/MANIFEST.MF of the JAR into out (NUL-terminated, truncated to len). Returns its length, or -1 when the file
+// is not a readable zip or has no manifest.
+int j2me_jar_read_manifest(const char *jar_path, char *out, int len);
+// 1 when the JAR holds the entry (e.g. "com/game/Main.class"), 0 when not, -1 when the JAR cannot be read.
+int j2me_jar_has_entry(const char *jar_path, const char *entry_name);
+
 // ---- Frames (j2me_render.h) ----
 void j2me_render_stop(void);
 void j2me_render_cleanup(void);

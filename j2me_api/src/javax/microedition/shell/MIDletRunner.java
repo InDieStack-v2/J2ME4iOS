@@ -38,8 +38,10 @@ public class MIDletRunner {
         System.out.println("[MIDletRunner] Loading MIDlet JAR: " + jarPath);
 
         try {
-            // 1. Read manifest
-            Map<String, String> manifestAttrs = readManifest(jarPath);
+            // 1. Read the descriptor `prepare` merged from the JAR manifest and the JAD (the JAD wins); the JAR manifest alone
+            // when none was given (JarBox's own app).
+            Map<String, String> manifestAttrs = readDescriptor(System.getProperty("taho.descriptor"));
+            if (manifestAttrs == null) manifestAttrs = readManifest(jarPath);
 
             String midletName = manifestAttrs.get("MIDlet-Name");
             String midletVersion = manifestAttrs.get("MIDlet-Version");
@@ -83,6 +85,28 @@ public class MIDletRunner {
         } catch (Exception e) {
             System.out.println("[MIDletRunner] ERROR: " + e.getClass().getName() + ": " + e.getMessage());
             e.printStackTrace();
+        }
+    }
+
+    /** The merged descriptor: one "Key: value" line per attribute. Null when the property is unset or the file is unreadable. */
+    private static Map<String, String> readDescriptor(String path) {
+        if (path == null || path.length() == 0) return null;
+        try {
+            BufferedReader reader = new BufferedReader(new InputStreamReader(new java.io.FileInputStream(path), "UTF-8"));
+            Map<String, String> result = new HashMap<String, String>();
+            try {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    int colon = line.indexOf(':');
+                    if (colon > 0) result.put(line.substring(0, colon).trim(), line.substring(colon + 1).trim());
+                }
+            } finally {
+                reader.close();
+            }
+            return result.isEmpty() ? null : result;
+        } catch (Exception e) {
+            System.out.println("[MIDletRunner] WARNING: descriptor unreadable: " + e.getMessage());
+            return null;
         }
     }
 
@@ -140,19 +164,6 @@ public class MIDletRunner {
     private static String parseMIDletClassName(Map<String, String> attrs) {
         // Try MIDlet-1 first
         String midlet1 = attrs.get("MIDlet-1");
-        if (midlet1 == null) {
-            // Try any MIDlet-N
-            for (Map.Entry<String, String> entry : attrs.entrySet()) {
-                String key = entry.getKey();
-                if (key.startsWith("MIDlet-") && !key.equals("MIDlet-Name")
-                        && !key.equals("MIDlet-Version")
-                        && !key.equals("MIDlet-Vendor")) {
-                    midlet1 = entry.getValue();
-                    break;
-                }
-            }
-        }
-
         if (midlet1 == null) return null;
 
         System.out.println("[MIDletRunner] MIDlet-1: " + midlet1);

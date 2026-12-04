@@ -9,6 +9,7 @@
 #include "j2me_micro3d_gl.h"
 #include "m3g/j2me_m3g.h"
 #include "taho_test_hooks.h"
+#include "miniz.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -35,6 +36,7 @@ void jvm_bridge_log(const char *fmt, ...) {
 
 const char *jvm_bridge_res_root(void) { return atomic_load(&g_session) ? g_res_root : NULL; }
 int jvm_bridge_session(void) { return atomic_load(&g_session); }
+void jvm_bridge_set_muted(int muted) { j2me_audio_set_muted(muted); }
 
 // Trampolines: the engine's setters take plain function pointers, the host's callbacks carry the session number.
 static void frame_trampoline(void *cgImage, int width, int height) {
@@ -142,6 +144,7 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
         snprintf(fl, sizeof(fl), "%d", fps_limit);
         sys_properties_set_c(g_jvm, "j2me.fps.limit", fl);
     }
+    j2me_audio_set_muted(muted);
     atomic_store(&g_session, atomic_fetch_add(&g_session_counter, 1) + 1);
     jvm_bridge_log("bridge: session %d initialised, %dx%d", atomic_load(&g_session), screen_width, screen_height);
     return 0;
@@ -197,4 +200,32 @@ void jvm_bridge_request_stop(void) {
 
 int jvm_bridge_is_stop_requested(void) {
     return atomic_load(&g_jvm_stop_requested);
+}
+
+// ---- Preparing a game: read the JAR with the engine's miniz (Foundation has no zip reader) ----
+
+int j2me_jar_read_manifest(const char *jar_path, char *out, int len) {
+    if (!jar_path || !out || len <= 0) return -1;
+    mz_zip_archive zip;
+    memset(&zip, 0, sizeof(zip));
+    if (!mz_zip_reader_init_file(&zip, jar_path, 0)) return -1;
+    size_t size = 0;
+    void *data = mz_zip_reader_extract_file_to_heap(&zip, "META-INF/MANIFEST.MF", &size, 0);
+    mz_zip_reader_end(&zip);
+    if (!data) return -1;
+    size_t n = size < (size_t)(len - 1) ? size : (size_t)(len - 1);
+    memcpy(out, data, n);
+    out[n] = 0;
+    mz_free(data);
+    return (int)size;
+}
+
+int j2me_jar_has_entry(const char *jar_path, const char *entry_name) {
+    if (!jar_path || !entry_name) return -1;
+    mz_zip_archive zip;
+    memset(&zip, 0, sizeof(zip));
+    if (!mz_zip_reader_init_file(&zip, jar_path, 0)) return -1;
+    int found = mz_zip_reader_locate_file(&zip, entry_name, NULL, 0) >= 0;
+    mz_zip_reader_end(&zip);
+    return found;
 }
