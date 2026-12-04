@@ -14,12 +14,16 @@
 #include <string.h>
 #include <stdatomic.h>
 #include <stdarg.h>
+#include <pthread.h>
+#include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 static MiniJVM *g_jvm = NULL;
 static atomic_int g_jvm_stop_requested = 0;
 static atomic_int g_session = 0;      // 0 = no session; each started session gets the next number
 static atomic_int g_session_counter = 0;
+static pthread_mutex_t g_jvm_lock = PTHREAD_MUTEX_INITIALIZER; // guards g_jvm against force_stop racing destroy
+static int g_destroying = 0;
 static char g_res_root[1024] = "";
 static j2me_host_callbacks g_cb;      // set once by the host, before the first session
 static int g_cb_set = 0;
@@ -58,6 +62,93 @@ void jvm_bridge_set_callbacks(const j2me_host_callbacks *callbacks) {
 /* 3D supersampling scale — shared by M3G (reads directly) and MC3D (via system property) */
 int g_render_3d_scale = 1;
 
+// ---- heartbeat and pause (spec 051 R8, R7) ----
+
+static atomic_int g_paused = 0;
+static atomic_int g_pause_ack = 0;
+static pthread_mutex_t g_pause_lock = PTHREAD_MUTEX_INITIALIZER;
+static Runtime **g_suspended = NULL;
+static int g_suspended_count = 0;
+
+void jvm_bridge_post_heartbeat(void) { j2me_input_post_control(J2ME_INPUT_HEARTBEAT); }
+
+// NativeBridge.heartbeat(): the game's event thread ran the heartbeat event the paint thread picked up.
+static s32 n_heartbeat(Runtime *runtime, JClass *clazz) {
+    if (g_cb_set && g_cb.heartbeat) g_cb.heartbeat(atomic_load(&g_session));
+    return RUNTIME_STATUS_NORMAL;
+}
+
+// NativeBridge.pauseAck(): hideNotify and pauseApp have run.
+static s32 n_pauseAck(Runtime *runtime, JClass *clazz) {
+    atomic_store(&g_pause_ack, 1);
+    return RUNTIME_STATUS_NORMAL;
+}
+
+static java_native_method g_bridge_methods[] = {
+    {"javax/microedition/lcdui/NativeBridge", "heartbeat", "()V", n_heartbeat},
+    {"javax/microedition/lcdui/NativeBridge", "pauseAck", "()V", n_pauseAck},
+};
+
+// Suspends every Java thread at its next bytecode boundary (the GC's own path), remembering which, so the resume gives back
+// exactly those. A thread inside a native call finishes it first; none of ours waits on the host.
+static void suspend_threads(MiniJVM *jvm) {
+    spin_lock(&jvm->thread_list->spinlock);
+    int n = jvm->thread_list->length;
+    g_suspended = (Runtime **)malloc(sizeof(Runtime *) * (n > 0 ? n : 1));
+    g_suspended_count = 0;
+    for (int i = 0; i < n; i++) {
+        Runtime *r = arraylist_get_value_unsafe(jvm->thread_list, i);
+        if (!r || r->thrd_info->thread_status == THREAD_STATUS_ZOMBIE) continue;
+        jthread_suspend(r);
+        g_suspended[g_suspended_count++] = r;
+    }
+    spin_unlock(&jvm->thread_list->spinlock);
+}
+
+static void resume_threads(void) {
+    for (int i = 0; i < g_suspended_count; i++) jthread_resume(g_suspended[i]);
+    free(g_suspended);
+    g_suspended = NULL;
+    g_suspended_count = 0;
+}
+
+void jvm_bridge_set_paused(int paused) {
+    paused = paused != 0;
+    pthread_mutex_lock(&g_pause_lock);
+    pthread_mutex_lock(&g_jvm_lock);
+    MiniJVM *jvm = g_destroying ? NULL : g_jvm;
+    pthread_mutex_unlock(&g_jvm_lock);
+    if (jvm && paused != atomic_load(&g_paused)) {
+        if (paused) {
+            // Let the game see hideNotify and pauseApp first (up to 500 ms: a frozen game must not hold the pause), then stop it.
+            atomic_store(&g_pause_ack, 0);
+            j2me_input_post_control(J2ME_INPUT_PAUSE);
+            for (int i = 0; i < 100 && !atomic_load(&g_pause_ack); i++) usleep(5000);
+            j2me_audio_pause_all();
+            suspend_threads(jvm);
+            atomic_store(&g_paused, 1);
+        } else {
+            resume_threads();
+            j2me_audio_resume_all();
+            j2me_input_post_control(J2ME_INPUT_RESUME);
+            atomic_store(&g_paused, 0);
+        }
+    }
+    pthread_mutex_unlock(&g_pause_lock);
+}
+
+// Ends the game when it ignores the request to stop: every thread is told to stop, which a busy loop notices at its next
+// bytecode and a sleeping or waiting one is woken for. jvm_bridge_run_midlet then returns and the start thread destroys the JVM.
+void jvm_bridge_force_stop(void) {
+    pthread_mutex_lock(&g_jvm_lock);
+    if (g_jvm && !g_destroying) {
+        atomic_store(&g_jvm_stop_requested, 1);
+        g_jvm->collector->exit_flag = 1;
+        thread_stop_all(g_jvm);
+    }
+    pthread_mutex_unlock(&g_jvm_lock);
+}
+
 int jvm_bridge_init(const char *res_root, const char *save_root, const char *midlet_jar, const char *descriptor,
                     int screen_width, int screen_height, int render_3d_scale, int fps_limit,
                     const char *bluetooth, int muted) {
@@ -66,6 +157,7 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
         return -1;
     }
     snprintf(g_res_root, sizeof(g_res_root), "%s", res_root);
+    atomic_store(&g_paused, 0);
     // Note: g_jvm_stop_requested is NOT reset here — it is reset in
     // jvm_bridge_destroy() after the previous session.  Resetting it here
     // would race with backTapped() which may have already set the flag
@@ -108,6 +200,7 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
     j2me_audio_reg_natives(g_jvm);
     j2me_micro3d_gl_reg_natives(g_jvm);
     j2me_m3g_reg_natives(g_jvm);
+    native_reg_lib(g_jvm, g_bridge_methods, sizeof(g_bridge_methods) / sizeof(java_native_method));
 #if TAHO_TEST_HOOKS
     taho_test_hooks_reg_natives(g_jvm); // test builds only: quickstart scenario 8
 #endif
@@ -171,16 +264,31 @@ int jvm_bridge_destroy(int wait_ms) {
     int zombies = 0;
     if (!g_jvm) return 0;
 
+    // A force_stop in flight finishes first; from here it sees g_destroying and leaves the JVM alone.
+    pthread_mutex_lock(&g_jvm_lock);
+    g_destroying = 1;
+    pthread_mutex_unlock(&g_jvm_lock);
+
+    // No callback fires after this: the host drops calls whose session is not its own.
+    atomic_store(&g_session, 0);
+
     // Stop render first: threads still calling native render methods get NULL from acquire and return harmlessly.
     j2me_render_stop();
+
+    // A paused game gives its threads back, so they can see the stop (thread_stop_all also lets stopped threads through).
+    pthread_mutex_lock(&g_pause_lock);
+    if (atomic_load(&g_paused)) { resume_threads(); atomic_store(&g_paused, 0); }
+    pthread_mutex_unlock(&g_pause_lock);
 
     // exit_flag makes jvm_destroy_ex's non-daemon wait loop exit at once; thread_stop_all interrupts every thread.
     g_jvm->collector->exit_flag = 1;
     thread_stop_all(g_jvm);
 
     zombies = jvm_destroy_ex(g_jvm, wait_ms);
+    pthread_mutex_lock(&g_jvm_lock);
     g_jvm = NULL;
-    atomic_store(&g_session, 0);
+    g_destroying = 0;
+    pthread_mutex_unlock(&g_jvm_lock);
 
     // Native subsystems are safe to clean now: render is stopped, and the threads either ended or are zombies.
     j2me_input_reset();

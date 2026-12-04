@@ -139,7 +139,7 @@ public class Display {
             // 0. Check if native side requested stop (e.g. user pressed Back)
             if (NativeBridge.isStopRequested()) {
                 System.out.println("[Display] Native stop requested, exiting event loop");
-                MIDlet.requestDestroy();
+                exitGracefully();
                 break;
             }
 
@@ -167,6 +167,13 @@ public class Display {
                 } else if (type == 12 && current instanceof Alert) {
                     Alert alert = (Alert) current;
                     if (alert.nextDisplayable != null) setCurrent(alert.nextDisplayable);
+                } else if (type == 20) {
+                    // Heartbeat: answered by the game's own event thread, so a frozen game stops answering
+                    Display.eventQueue.postEvent(RunnableEvent.getInstance(HEARTBEAT));
+                } else if (type == 21) {
+                    pauseGame();
+                } else if (type == 22) {
+                    resumeGame();
                 }
             }
 
@@ -208,6 +215,47 @@ public class Display {
         currentMIDlet = null;
         instance = null; // Reset for next MIDlet launch
         System.out.println("[Display] Event loop stopped");
+    }
+
+    private static final Runnable HEARTBEAT = new Runnable() {
+        public void run() { NativeBridge.heartbeat(); }
+    };
+
+    /** The phone's Back/End: give the game its END key, let its queued events drain (up to 300 ms), then leave the loop. */
+    private void exitGracefully() {
+        if (current instanceof Canvas) {
+            Canvas c = (Canvas) current;
+            eventQueue.postEvent(CanvasEvent.getInstance(c, CanvasEvent.KEY_PRESSED, Canvas.KEY_END));
+            eventQueue.postEvent(CanvasEvent.getInstance(c, CanvasEvent.KEY_RELEASED, Canvas.KEY_END));
+            try {
+                for (int i = 0; i < 60 && !eventQueue.isEmpty(); i++) Thread.sleep(5);
+            } catch (InterruptedException e) {}
+        }
+        MIDlet.requestDestroy();
+    }
+
+    /** Host pause (background, lock, call): hideNotify and pauseApp, then the ack the host waits for. */
+    private void pauseGame() {
+        try {
+            if (current instanceof Canvas) ((Canvas) current).hideNotify();
+            if (currentMIDlet != null) currentMIDlet.callPauseApp();
+        } catch (Throwable t) {
+            System.out.println("[Display] pause error: " + t);
+        }
+        NativeBridge.pauseAck();
+    }
+
+    private void resumeGame() {
+        try {
+            if (currentMIDlet != null) currentMIDlet.callStartApp();
+            if (current instanceof Canvas) {
+                Canvas c = (Canvas) current;
+                c.showNotify();
+                c.repaintPending = true;
+            }
+        } catch (Throwable t) {
+            System.out.println("[Display] resume error: " + t);
+        }
     }
 
     /**

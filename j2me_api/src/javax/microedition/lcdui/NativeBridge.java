@@ -56,6 +56,10 @@ public class NativeBridge {
     // Lifecycle — check if native side requested MIDlet stop
     public static native boolean isStopRequested();
 
+    // Host supervision (spec 051): heartbeat answers a queued heartbeat event, pauseAck says hideNotify/pauseApp ran
+    public static native void heartbeat();
+    public static native void pauseAck();
+
     // UI (Forms/Lists/Alerts)
     public static native void formBegin(String title, int type);
     public static native void formAddStringItem(String label, String text, int appearance);

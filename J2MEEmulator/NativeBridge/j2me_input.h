@@ -14,6 +14,10 @@ extern "C" {
 #define J2ME_INPUT_KEY_PRESSED      3
 #define J2ME_INPUT_KEY_RELEASED     4
 #define J2ME_INPUT_KEY_REPEATED     5
+// Control events (spec 051): answered by Display.runEventLoop on the thread that paints. Never reach the game.
+#define J2ME_INPUT_HEARTBEAT        20
+#define J2ME_INPUT_PAUSE            21
+#define J2ME_INPUT_RESUME           22
 
 /// Register input-related native methods with the JVM.
 void j2me_input_reg_natives(MiniJVM *jvm);
@@ -28,6 +32,9 @@ void j2me_input_post_touch(int type, int x, int y);
 /// @param type    J2ME_INPUT_KEY_PRESSED/RELEASED/REPEATED
 /// @param keyCode J2ME key code
 void j2me_input_post_key(int type, int keyCode);
+
+/// Post a control event (heartbeat, pause, resume) from any thread.
+void j2me_input_post_control(int type);
 
 /// Set virtual canvas size for coordinate conversion.
 void j2me_input_set_canvas_size(int width, int height);

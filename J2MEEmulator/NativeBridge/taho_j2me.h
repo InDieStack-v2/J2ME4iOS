@@ -37,6 +37,12 @@ int  jvm_bridge_session(void); // the current session number, 0 when none is run
 
 // While running (any thread)
 void jvm_bridge_set_muted(int muted); // every player, at once
+void jvm_bridge_post_heartbeat(void); // queues an event; the game's event thread answers it through the heartbeat callback
+// Pause: hideNotify + pauseApp (waits up to 500 ms), then audio pause and every Java thread suspended; the reverse on 0.
+// Idempotent. Blocks while it waits: call it off the main thread.
+void jvm_bridge_set_paused(int paused);
+// Ends a game that ignores the stop request: every thread is told to stop. jvm_bridge_run_midlet then returns.
+void jvm_bridge_force_stop(void);
 
 // ---- Preparing a game (jvm_bridge.c; no JVM needed, any thread) ----
 // Reads META-INF/MANIFEST.MF of the JAR into out (NUL-terminated, truncated to len). Returns its length, or -1 when the file

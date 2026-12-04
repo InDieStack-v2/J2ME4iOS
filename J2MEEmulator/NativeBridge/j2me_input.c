@@ -37,13 +37,17 @@ void j2me_input_set_canvas_size(int width, int height) {
     g_canvas_height = height;
 }
 
+static atomic_flag g_producer_lock = ATOMIC_FLAG_INIT; // input, heartbeat and pause now write from different queues
+
 static void enqueue_event(int type, int x, int y, int keyCode) {
+    while (atomic_flag_test_and_set_explicit(&g_producer_lock, memory_order_acquire)) { /* spin: a few instructions */ }
     int wp = atomic_load_explicit(&g_write_pos, memory_order_relaxed);
     int next_wp = (wp + 1) & INPUT_QUEUE_MASK;
     int rp = atomic_load_explicit(&g_read_pos, memory_order_acquire);
 
     if (next_wp == rp) {
         // Queue full — drop event
+        atomic_flag_clear_explicit(&g_producer_lock, memory_order_release);
         return;
     }
 
@@ -53,6 +57,7 @@ static void enqueue_event(int type, int x, int y, int keyCode) {
     g_queue[wp].keyCode = keyCode;
 
     atomic_store_explicit(&g_write_pos, next_wp, memory_order_release);
+    atomic_flag_clear_explicit(&g_producer_lock, memory_order_release);
 }
 
 static int dequeue_event(InputEvent *out) {
@@ -78,6 +83,10 @@ void j2me_input_post_touch(int type, int x, int y) {
 
 void j2me_input_post_key(int type, int keyCode) {
     enqueue_event(type, 0, 0, keyCode);
+}
+
+void j2me_input_post_control(int type) {
+    enqueue_event(type, 0, 0, 0);
 }
 
 // ============================================================
@@ -131,7 +140,6 @@ static s32 n_isStopRequested(Runtime *runtime, JClass *clazz) {
 void j2me_input_reset(void) {
     atomic_store_explicit(&g_write_pos, 0, memory_order_relaxed);
     atomic_store_explicit(&g_read_pos, 0, memory_order_relaxed);
-    printf("[J2ME Input] Ring buffer reset\n");
 }
 
 // ============================================================
@@ -150,6 +158,4 @@ static java_native_method j2me_input_methods[] = {
 void j2me_input_reg_natives(MiniJVM *jvm) {
     native_reg_lib(jvm, j2me_input_methods,
                    sizeof(j2me_input_methods) / sizeof(java_native_method));
-    printf("[J2ME Input] Registered %lu native methods\n",
-           sizeof(j2me_input_methods) / sizeof(java_native_method));
 }
