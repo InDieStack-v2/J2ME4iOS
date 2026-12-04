@@ -6,6 +6,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Compiles against the miniJVM runtime built from source by build/build-runtime-jar.sh (see RUNTIME_SOURCE.md).
 MINIJVM_RT="$SCRIPT_DIR/../build/out/Runtime/minijvm_rt.jar"
 OUTPUT_DIR="$SCRIPT_DIR/../build/out/Runtime"
+EXTRA_SRC=""
+if [ "${1:-}" = "--test-hooks" ]; then # test variant: adds the test-only classes, output kept apart (spec 051, T006)
+    OUTPUT_DIR="$SCRIPT_DIR/../build/out-test/Runtime"
+    EXTRA_SRC="$SCRIPT_DIR/test_src"
+fi
 
 if ! command -v javac &> /dev/null; then
     if [ -f /opt/homebrew/opt/openjdk/bin/javac ]; then
@@ -26,7 +31,7 @@ rm -rf "$SCRIPT_DIR/classes"
 mkdir -p "$SCRIPT_DIR/classes"
 mkdir -p "$OUTPUT_DIR"
 
-find "$SCRIPT_DIR/src" -name "*.java" > "$SCRIPT_DIR/sources.txt"
+find "$SCRIPT_DIR/src" $EXTRA_SRC -name "*.java" > "$SCRIPT_DIR/sources.txt"
 
 javac --release 8 \
     -cp "$MINIJVM_RT" \

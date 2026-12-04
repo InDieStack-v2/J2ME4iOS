@@ -8,6 +8,7 @@
 #include "j2me_audio.h"
 #include "j2me_micro3d_gl.h"
 #include "m3g/j2me_m3g.h"
+#include "taho_test_hooks.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -70,6 +71,9 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
     j2me_audio_reg_natives(g_jvm);
     j2me_micro3d_gl_reg_natives(g_jvm);
     j2me_m3g_reg_natives(g_jvm);
+#if TAHO_TEST_HOOKS
+    taho_test_hooks_reg_natives(g_jvm); // test builds only: quickstart scenario 8
+#endif
 
     // Set system properties
     sys_properties_set_c(g_jvm, "os.name", "iOS");
