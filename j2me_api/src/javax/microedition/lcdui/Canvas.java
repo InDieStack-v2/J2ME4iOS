@@ -191,6 +191,24 @@ public abstract class Canvas extends Displayable {
         }
     }
 
+    /**
+     * The virtual screen size changed while the game runs (Displayable.setVirtualSize has set width and height). The offscreen
+     * context is rebuilt at the new size on the next paint, and the game hears sizeChanged as it does on a phone.
+     */
+    public void applyVirtualSize() {
+        synchronized (paintLock) {
+            if (nativeContext != 0) {
+                NativeBridge.destroyContext(nativeContext);
+                nativeContext = 0;
+                graphics = null;
+            }
+            clipX = 0; clipY = 0; clipW = width; clipH = height;
+            fullRepaint = true;
+        }
+        Display.postEvent(javax.microedition.lcdui.event.CanvasEvent.getInstance(this, javax.microedition.lcdui.event.CanvasEvent.SIZE_CHANGED, width, height));
+        repaintPending = true;
+    }
+
     void destroyContext() {
         synchronized (paintLock) {
             if (nativeContext != 0) {

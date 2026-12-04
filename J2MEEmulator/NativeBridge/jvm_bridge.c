@@ -70,6 +70,14 @@ static pthread_mutex_t g_pause_lock = PTHREAD_MUTEX_INITIALIZER;
 static Runtime **g_suspended = NULL;
 static int g_suspended_count = 0;
 
+// Live screen size (spec 051 R6): sizes outside 96..1024 are ignored; the Java event loop applies the rest.
+void jvm_bridge_set_screen(int width, int height) {
+    if (width < 96 || width > 1024 || height < 96 || height > 1024) return;
+    if (!atomic_load(&g_session)) return;
+    j2me_input_set_canvas_size(width, height);
+    j2me_input_post_screen(width, height);
+}
+
 void jvm_bridge_post_heartbeat(void) { j2me_input_post_control(J2ME_INPUT_HEARTBEAT); }
 
 // NativeBridge.heartbeat(): the game's event thread ran the heartbeat event the paint thread picked up.

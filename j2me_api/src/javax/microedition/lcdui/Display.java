@@ -174,6 +174,8 @@ public class Display {
                     pauseGame();
                 } else if (type == 22) {
                     resumeGame();
+                } else if (type == 23) {
+                    applyScreenSize(nativeEvent[1], nativeEvent[2]);
                 }
             }
 
@@ -243,6 +245,16 @@ public class Display {
             System.out.println("[Display] pause error: " + t);
         }
         NativeBridge.pauseAck();
+    }
+
+    /** Host changed the screen size: the shown screen takes it, and later ones get it from setCurrent. */
+    private void applyScreenSize(int w, int h) {
+        if (w == screenWidth && h == screenHeight) return;
+        screenWidth = w;
+        screenHeight = h;
+        if (current == null) return;
+        current.setVirtualSize(w, h);
+        if (current instanceof Canvas) ((Canvas) current).applyVirtualSize();
     }
 
     private void resumeGame() {

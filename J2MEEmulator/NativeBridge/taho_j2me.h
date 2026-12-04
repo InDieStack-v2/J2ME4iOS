@@ -37,6 +37,7 @@ int  jvm_bridge_session(void); // the current session number, 0 when none is run
 
 // While running (any thread)
 void jvm_bridge_set_muted(int muted); // every player, at once
+void jvm_bridge_set_screen(int width, int height); // a running game: sizes outside 96..1024 are ignored
 void jvm_bridge_post_heartbeat(void); // queues an event; the game's event thread answers it through the heartbeat callback
 // Pause: hideNotify + pauseApp (waits up to 500 ms), then audio pause and every Java thread suspended; the reverse on 0.
 // Idempotent. Blocks while it waits: call it off the main thread.

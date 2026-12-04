@@ -18,6 +18,7 @@ extern "C" {
 #define J2ME_INPUT_HEARTBEAT        20
 #define J2ME_INPUT_PAUSE            21
 #define J2ME_INPUT_RESUME           22
+#define J2ME_INPUT_SCREEN           23 // x = width, y = height: the virtual screen size changed
 
 /// Register input-related native methods with the JVM.
 void j2me_input_reg_natives(MiniJVM *jvm);
@@ -35,6 +36,9 @@ void j2me_input_post_key(int type, int keyCode);
 
 /// Post a control event (heartbeat, pause, resume) from any thread.
 void j2me_input_post_control(int type);
+
+/// Post a new virtual screen size (applied by Display.runEventLoop).
+void j2me_input_post_screen(int width, int height);
 
 /// Set virtual canvas size for coordinate conversion.
 void j2me_input_set_canvas_size(int width, int height);

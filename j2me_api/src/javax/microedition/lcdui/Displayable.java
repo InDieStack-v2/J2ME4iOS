@@ -40,6 +40,9 @@ public abstract class Displayable {
         return d != null && d.getCurrent() == this;
     }
 
+    /** The virtual screen size changed while the game runs (Display applies it on its loop thread). */
+    public void setVirtualSize(int w, int h) { width = w; height = h; }
+
     protected void sizeChanged(int w, int h) { }
 
     /** Fire command action. Called from Display event loop when a command event is received. */

@@ -89,6 +89,10 @@ void j2me_input_post_control(int type) {
     enqueue_event(type, 0, 0, 0);
 }
 
+void j2me_input_post_screen(int width, int height) {
+    enqueue_event(J2ME_INPUT_SCREEN, width, height, 0);
+}
+
 // ============================================================
 // Native method: NativeBridge.pollInputEvent() → int[] or null
 // Returns int[4]: {type, x, y, keyCode}
