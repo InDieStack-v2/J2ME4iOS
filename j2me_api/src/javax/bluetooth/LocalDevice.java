@@ -22,18 +22,22 @@ public class LocalDevice {
 		properties.put("bluetooth.connected.page", "false");
 	}
 
-	private LocalDevice() throws BluetoothStateException {
+	private LocalDevice() {
 		agent = new DiscoveryAgent();
 	}
 
-	public static LocalDevice getLocalDevice() throws BluetoothStateException {
-		// Bluetooth hardware is not available on this device
-		throw new BluetoothStateException("Bluetooth is not available");
+	// Taho: the app sets taho.bluetooth to "off" (no Bluetooth) or "nobody" (on, nobody in range). The phone's radio is never used.
+	public static synchronized LocalDevice getLocalDevice() throws BluetoothStateException {
+		if (!"nobody".equals(System.getProperty("taho.bluetooth"))) {
+			throw new BluetoothStateException("Bluetooth is not available");
+		}
+		if (dev == null) dev = new LocalDevice();
+		return dev;
 	}
 
 	public DiscoveryAgent getDiscoveryAgent() { return agent; }
 
-	public String getFriendlyName() { return "iOS Device"; }
+	public String getFriendlyName() { return "Taho"; }
 
 	public DeviceClass getDeviceClass() { return new DeviceClass(); }
 
@@ -41,13 +45,13 @@ public class LocalDevice {
 		return false;
 	}
 
-	public int getDiscoverable() { return DiscoveryAgent.NOT_DISCOVERABLE; }
+	public int getDiscoverable() { return DiscoveryAgent.GIAC; }
 
 	public static String getProperty(String property) {
 		return (String) properties.get(property);
 	}
 
-	public static boolean isPowerOn() { return false; }
+	public static boolean isPowerOn() { return "nobody".equals(System.getProperty("taho.bluetooth")); }
 
 	public String getBluetoothAddress() { return "000000000000"; }
 
