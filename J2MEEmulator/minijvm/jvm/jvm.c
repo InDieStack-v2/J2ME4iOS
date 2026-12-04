@@ -363,7 +363,8 @@ s32 jvm_init(MiniJVM *jvm, c8 *p_bootclasspath, c8 *p_classpath) {
     return 0;
 }
 
-void jvm_destroy(MiniJVM *jvm) {
+s32 jvm_destroy_ex(MiniJVM *jvm, s32 wait_ms) {
+    s32 zombies = 0;
     Runtime *parent = runtime_create(jvm);
 
     while (parent && jvm->shutdown_hook->length) {
@@ -390,16 +391,23 @@ void jvm_destroy(MiniJVM *jvm) {
 #endif
     {
         s32 wait_count = 0;
-        s32 max_wait = 150; // 150 * 20ms = 3 seconds timeout
+        s32 max_wait = wait_ms / 20;
         while (threadlist_count_active(jvm) > 0 && wait_count < max_wait) {
             threadSleep(20);
             wait_count++;
         }
-        if (threadlist_count_active(jvm) > 0) {
-            jvm_printf("[WARN]%d threads still active after %dms timeout, force-zombie\n",
-                       threadlist_count_active(jvm), max_wait * 20);
+        zombies = threadlist_count_active(jvm);
+        if (zombies > 0) {
+            jvm_printf("[WARN]%d threads still active after %dms timeout, force-zombie\n", zombies, wait_ms);
             thread_zombie_all(jvm);
         }
+    }
+
+    if (zombies > 0) {
+        // taho: a thread stuck in native code may still touch the JVM, the heap and the class tables, so they are
+        // deliberately leaked (the host marks the process spoiled and asks for a restart).
+        set_jvm_state(jvm, JVM_STATUS_STOPED);
+        return zombies;
     }
 
     jdwp_stop_server(jvm);
@@ -422,6 +430,11 @@ void jvm_destroy(MiniJVM *jvm) {
         utf8_destroy(jvm->startup_dir);
     }
     jvm_free(jvm);
+    return 0;
+}
+
+void jvm_destroy(MiniJVM *jvm) {
+    jvm_destroy_ex(jvm, 3000);
 }
 
 s32 call_main(MiniJVM *jvm, c8 *p_mainclass, ArrayList *java_para) {

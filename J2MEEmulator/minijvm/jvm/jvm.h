@@ -1963,6 +1963,8 @@ MiniJVM *jvm_create();
 s32 jvm_init(MiniJVM *jvm, c8 *p_bootclasspath, c8 *p_classpath);
 
 void jvm_destroy(MiniJVM *jvm);
+/* taho: waits up to wait_ms for the threads; returns how many could not be stopped. With any, the JVM is leaked on purpose. */
+s32 jvm_destroy_ex(MiniJVM *jvm, s32 wait_ms);
 
 void thread_boundle(Runtime *runtime);
 

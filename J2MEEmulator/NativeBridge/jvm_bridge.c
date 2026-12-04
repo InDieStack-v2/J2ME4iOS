@@ -12,20 +12,58 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdatomic.h>
+#include <stdarg.h>
+#include <CoreFoundation/CoreFoundation.h>
 
 static MiniJVM *g_jvm = NULL;
 static atomic_int g_jvm_stop_requested = 0;
+static atomic_int g_session = 0;      // 0 = no session; each started session gets the next number
+static atomic_int g_session_counter = 0;
+static char g_res_root[1024] = "";
+static j2me_host_callbacks g_cb;      // set once by the host, before the first session
+static int g_cb_set = 0;
+
+void jvm_bridge_log(const char *fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (g_cb_set && g_cb.log) g_cb.log(line);
+    else printf("%s\n", line);
+}
+
+const char *jvm_bridge_res_root(void) { return atomic_load(&g_session) ? g_res_root : NULL; }
+int jvm_bridge_session(void) { return atomic_load(&g_session); }
+
+// Trampolines: the engine's setters take plain function pointers, the host's callbacks carry the session number.
+static void frame_trampoline(void *cgImage, int width, int height) {
+    if (g_cb_set && g_cb.frame) { g_cb.frame(atomic_load(&g_session), cgImage, width, height); return; }
+    CFRelease((CFTypeRef)cgImage); // nobody to take it
+}
+static void ui_trampoline(int action, const char *data) {
+    if (g_cb_set && g_cb.ui) g_cb.ui(atomic_load(&g_session), action, data);
+}
+
+void jvm_bridge_set_callbacks(const j2me_host_callbacks *callbacks) {
+    if (!callbacks) return;
+    g_cb = *callbacks;
+    g_cb_set = 1;
+    j2me_render_set_flush_callback(frame_trampoline);
+    j2me_ui_set_callback(ui_trampoline);
+}
 
 /* 3D supersampling scale — shared by M3G (reads directly) and MC3D (via system property) */
 int g_render_3d_scale = 1;
 
-int jvm_bridge_init(const char *res_root, const char *save_root, const char *midlet_jar,
-                    int screen_width, int screen_height, int render_3d_scale,
-                    int fps_limit) {
+int jvm_bridge_init(const char *res_root, const char *save_root, const char *midlet_jar, const char *descriptor,
+                    int screen_width, int screen_height, int render_3d_scale, int fps_limit,
+                    const char *bluetooth, int muted) {
     if (g_jvm) {
-        printf("[JVM Bridge] JVM already initialized\n");
+        jvm_bridge_log("bridge: already running");
         return -1;
     }
+    snprintf(g_res_root, sizeof(g_res_root), "%s", res_root);
     // Note: g_jvm_stop_requested is NOT reset here — it is reset in
     // jvm_bridge_destroy() after the previous session.  Resetting it here
     // would race with backTapped() which may have already set the flag
@@ -40,13 +78,10 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
     snprintf(classpath, sizeof(classpath), "%s/j2me_api.jar:%s",
              res_root, midlet_jar);
 
-    printf("[JVM Bridge] bootclasspath: %s\n", bootclasspath);
-    printf("[JVM Bridge] classpath: %s\n", classpath);
-
     // Create JVM instance
     g_jvm = jvm_create();
     if (!g_jvm) {
-        printf("[JVM Bridge] ERROR: jvm_create() failed\n");
+        jvm_bridge_log("bridge: jvm_create failed");
         return -2;
     }
 
@@ -58,8 +93,8 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
 
     s32 ret = jvm_init(g_jvm, (c8 *)bootclasspath, (c8 *)classpath);
     if (ret) {
-        printf("[JVM Bridge] ERROR: jvm_init() failed with code %d\n", ret);
-        jvm_destroy(g_jvm);
+        jvm_bridge_log("bridge: jvm_init failed (%d)", ret);
+        jvm_destroy_ex(g_jvm, 0);
         g_jvm = NULL;
         return -3;
     }
@@ -78,6 +113,10 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
     // Set system properties
     sys_properties_set_c(g_jvm, "os.name", "iOS");
     sys_properties_set_c(g_jvm, "app.save.root", save_root);
+    sys_properties_set_c(g_jvm, "taho.res.root", res_root);
+    sys_properties_set_c(g_jvm, "taho.descriptor", descriptor ? descriptor : "");
+    sys_properties_set_c(g_jvm, "taho.bluetooth", (bluetooth && !strcmp(bluetooth, "off")) ? "off" : "nobody");
+    sys_properties_set_c(g_jvm, "taho.muted", muted ? "1" : "0");
     sys_properties_set_c(g_jvm, "microedition.platform", "Apple/iPhone");
     sys_properties_set_c(g_jvm, "microedition.encoding", "UTF-8");
     sys_properties_set_c(g_jvm, "microedition.locale", "en");
@@ -103,20 +142,16 @@ int jvm_bridge_init(const char *res_root, const char *save_root, const char *mid
         snprintf(fl, sizeof(fl), "%d", fps_limit);
         sys_properties_set_c(g_jvm, "j2me.fps.limit", fl);
     }
-    printf("[JVM Bridge] Screen size: %dx%d, 3D render scale: %s, FPS limit: %d\n",
-           screen_width, screen_height, ss, fps_limit);
-
-    printf("[JVM Bridge] JVM initialized successfully\n");
+    atomic_store(&g_session, atomic_fetch_add(&g_session_counter, 1) + 1);
+    jvm_bridge_log("bridge: session %d initialised, %dx%d", atomic_load(&g_session), screen_width, screen_height);
     return 0;
 }
 
 int jvm_bridge_run_midlet(const char *midlet_jar_path) {
     if (!g_jvm) {
-        printf("[JVM Bridge] ERROR: JVM not initialized\n");
+        jvm_bridge_log("bridge: run without a JVM");
         return -1;
     }
-
-    printf("[JVM Bridge] Running MIDlet from: %s\n", midlet_jar_path);
 
     ArrayList *java_para = arraylist_create(0);
     arraylist_push_back(java_para, (void *)midlet_jar_path);
@@ -125,48 +160,38 @@ int jvm_bridge_run_midlet(const char *midlet_jar_path) {
 
     arraylist_destroy(java_para);
 
-    printf("[JVM Bridge] MIDlet finished with code %d\n", ret);
+    jvm_bridge_log("bridge: MIDlet finished (%d)", ret);
     return ret;
 }
 
-void jvm_bridge_destroy(void) {
-    if (g_jvm) {
-        printf("[JVM Bridge] Destroying JVM\n");
+int jvm_bridge_destroy(int wait_ms) {
+    int zombies = 0;
+    if (!g_jvm) return 0;
 
-        // Step 1: Stop render subsystem first — zombie threads calling native
-        // render methods will get NULL from acquire and return harmlessly.
-        j2me_render_stop();
+    // Stop render first: threads still calling native render methods get NULL from acquire and return harmlessly.
+    j2me_render_stop();
 
-        // Step 2: Signal JVM shutdown and stop all threads.
-        // exit_flag makes jvm_destroy's non-daemon wait loop exit immediately;
-        // thread_stop_all sets is_stop/is_interrupt on each thread.
-        g_jvm->collector->exit_flag = 1;
-        thread_stop_all(g_jvm);
+    // exit_flag makes jvm_destroy_ex's non-daemon wait loop exit at once; thread_stop_all interrupts every thread.
+    g_jvm->collector->exit_flag = 1;
+    thread_stop_all(g_jvm);
 
-        // Step 3: jvm_destroy waits up to 3s for threads, then force-zombies.
-        // After this, threads either exited or are zombie (status only — pthread
-        // may still be running but render_stop prevents them touching freed resources).
-        // Note: force-zombied pthreads may still execute briefly — class_clinit
-        // and print_exception have is_stop / jvm_state guards to avoid crashes.
-        jvm_destroy(g_jvm);
-        g_jvm = NULL;
+    zombies = jvm_destroy_ex(g_jvm, wait_ms);
+    g_jvm = NULL;
+    atomic_store(&g_session, 0);
 
-        // Step 4: Clean up native subsystems — safe because:
-        // - render_stop blocks all render acquire calls
-        // - jvm_destroy gave threads 3s to exit
-        j2me_input_reset();
-        j2me_audio_stop_all();
-        j2me_micro3d_gl_cleanup();
-        j2me_m3g_cleanup();
-        j2me_render_cleanup(); // also resets render_stopped flag
-        atomic_store(&g_jvm_stop_requested, 0);
+    // Native subsystems are safe to clean now: render is stopped, and the threads either ended or are zombies.
+    j2me_input_reset();
+    j2me_audio_stop_all();
+    j2me_micro3d_gl_cleanup();
+    j2me_m3g_cleanup();
+    j2me_render_cleanup(); // also resets the render_stopped flag
+    atomic_store(&g_jvm_stop_requested, 0);
 
-        printf("[JVM Bridge] JVM destroyed, native state cleaned up\n");
-    }
+    jvm_bridge_log("bridge: destroyed (%d zombies)", zombies);
+    return zombies;
 }
 
 void jvm_bridge_request_stop(void) {
-    printf("[JVM Bridge] Stop requested\n");
     atomic_store(&g_jvm_stop_requested, 1);
 }
 

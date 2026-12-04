@@ -9,16 +9,33 @@ extern "C" {
 #endif
 
 // ---- Lifecycle (jvm_bridge.h) ----
-int  jvm_bridge_init(const char *res_root, const char *save_root, const char *midlet_jar,
-                     int screen_width, int screen_height, int render_3d_scale, int fps_limit);
+// Callbacks from the engine's threads to the host. They must return at once (the host hops to its own queues). `session` is
+// the session number current when the call happens; the host drops calls whose number is not its own. A frame's cgImage is
+// a retained CGImageRef: the host releases it, also when it drops the frame.
+typedef struct {
+  void (*frame)(int session, void *cgImage, int width, int height);
+  void (*heartbeat)(int session);
+  void (*text_request)(int session, const char *utf8, int max_length);
+  void (*ui)(int session, int action, const char *data);
+  void (*log)(const char *line); // states and timings only (spec 051, FR-019)
+} j2me_host_callbacks;
+void jvm_bridge_set_callbacks(const j2me_host_callbacks *callbacks);
+
+// Starts a session (one JVM for one game). save_root holds the game's record stores; descriptor is the merged JAD text file;
+// bluetooth is "off" or "nobody". Returns 0, -1 already running, -2 out of memory, -3 the runtime classes failed to load.
+int  jvm_bridge_init(const char *res_root, const char *save_root, const char *midlet_jar, const char *descriptor,
+                     int screen_width, int screen_height, int render_3d_scale, int fps_limit,
+                     const char *bluetooth, int muted);
+// Blocks until the MIDlet has ended.
 int  jvm_bridge_run_midlet(const char *midlet_jar_path);
-void jvm_bridge_destroy(void);
+// Destroys the JVM, waiting up to wait_ms for its threads. Returns how many threads could not be stopped (0 = clean). With
+// zombies the JVM is deliberately not freed: a thread stuck in native code may still touch it later.
+int  jvm_bridge_destroy(int wait_ms);
+// Asks the game to end the way a player leaving does (non-blocking, any thread).
 void jvm_bridge_request_stop(void);
-int  jvm_bridge_is_stop_requested(void);
+int  jvm_bridge_session(void); // the current session number, 0 when none is running
 
 // ---- Frames (j2me_render.h) ----
-typedef void (*j2me_flush_callback)(void *cgImage, int width, int height);
-void j2me_render_set_flush_callback(j2me_flush_callback callback);
 void j2me_render_stop(void);
 void j2me_render_cleanup(void);
 
@@ -43,8 +60,6 @@ void j2me_input_reset(void);
 #define J2ME_UI_ACTION_SHOW_LIST      3
 #define J2ME_UI_ACTION_SHOW_ALERT     4
 #define J2ME_UI_ACTION_SHOW_TEXTBOX   5
-typedef void (*j2me_ui_callback)(int action, const char *data);
-void j2me_ui_set_callback(j2me_ui_callback callback);
 const char *j2me_ui_get_form_title(void);
 int j2me_ui_get_form_item_count(void);
 int j2me_ui_get_form_item_type(int index);
