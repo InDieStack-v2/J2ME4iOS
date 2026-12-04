@@ -124,10 +124,12 @@ static s32 filterClassName(Utf8String *clsName) {
     return 0;
 }
 
+// A backward (or self) jump is also where a thread told to stop (is_stop) leaves a loop that never calls a method (spec 051, forced end).
 #define check_gc_pause(offset){\
-    if (offset < 0 && thrd_info->suspend_count) {\
+    if (offset <= 0 && (thrd_info->suspend_count || thrd_info->is_stop)) {\
         \
         runtime->stack->sp = sp;\
+        if (thrd_info->is_stop) { ret = RUNTIME_STATUS_ERROR; goto label_exit_while; }\
         check_suspend_and_pause(runtime);\
     }\
 }
