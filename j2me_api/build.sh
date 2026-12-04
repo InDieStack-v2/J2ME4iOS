@@ -3,8 +3,9 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MINIJVM_RT="$SCRIPT_DIR/../../miniJVM-2.0.0/binary/lib/minijvm_rt.jar"
-OUTPUT_DIR="$SCRIPT_DIR/../J2MEEmulator/Resources/jars"
+# Compiles against the miniJVM runtime built from source by build/build-runtime-jar.sh (see RUNTIME_SOURCE.md).
+MINIJVM_RT="$SCRIPT_DIR/../build/out/Runtime/minijvm_rt.jar"
+OUTPUT_DIR="$SCRIPT_DIR/../build/out/Runtime"
 
 if ! command -v javac &> /dev/null; then
     if [ -f /opt/homebrew/opt/openjdk/bin/javac ]; then
@@ -15,7 +16,7 @@ if ! command -v javac &> /dev/null; then
 fi
 
 if [ ! -f "$MINIJVM_RT" ]; then
-    echo "ERROR: minijvm_rt.jar not found at $MINIJVM_RT"
+    echo "ERROR: minijvm_rt.jar not found at $MINIJVM_RT (run build/build-runtime-jar.sh first)"
     exit 1
 fi
 

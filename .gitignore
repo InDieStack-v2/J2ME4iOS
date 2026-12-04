@@ -4,7 +4,10 @@ xcuserdata/
 
 # Build artifacts
 DerivedData/
-build/
+/build/out/
+/build/out-test/
+/build/.cache/
+/build/work/
 
 # Compiled Java classes
 *.class
