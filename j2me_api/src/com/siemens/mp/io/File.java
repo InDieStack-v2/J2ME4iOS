@@ -162,7 +162,7 @@ public class File {
 			return new java.io.File(System.getProperty("app.save.root") + "/" + fileName);
 		} else {
 			fileName = fileName.substring(colon + 2);
-			return new java.io.File(System.getProperty("user.home"), fileName);
+			return new java.io.File(System.getProperty("app.save.root"), fileName);
 		}
 	}
 }
