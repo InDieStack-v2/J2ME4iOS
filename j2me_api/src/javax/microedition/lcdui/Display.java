@@ -165,7 +165,11 @@ public class Display {
                     Display.eventQueue.postEvent(CanvasEvent.getInstance(c, ceType, nativeEvent[3]));
                 } else if (type == 10) {
                     int cmdId = nativeEvent[3];
-                    if (current != null) current.fireCommandAction(cmdId);
+                    if (current instanceof Alert && current.getCommands().isEmpty()) {
+                        // the host's default OK on an Alert the game gave no commands: dismiss it
+                        Alert alert = (Alert) current;
+                        if (alert.nextDisplayable != null) setCurrent(alert.nextDisplayable);
+                    } else if (current != null) current.fireCommandAction(cmdId);
                 } else if (type == 11 && current instanceof List) {
                     ((List) current).handleListSelect(nativeEvent[3]);
                 } else if (type == 12 && current instanceof Alert) {
