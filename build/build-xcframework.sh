@@ -20,8 +20,12 @@ else sh "$HERE/build-runtime-jar.sh" >/dev/null; sh "$ROOT/j2me_api/build.sh" >/
 
 rm -rf "$WORK" "$OUT/J2meRuntime.xcframework" && mkdir -p "$WORK" "$OUT/Runtime"
 
-# Everything under minijvm/ and NativeBridge/ except the M3G unity-build parts (m3g/src/*.c are #included from j2me_m3g_jni.c).
-find "$SRC/minijvm" "$SRC/NativeBridge" \( -name '*.c' -o -name '*.m' \) -not -path '*/NativeBridge/m3g/src/*' | sort > "$WORK/sources.txt"
+# Everything under minijvm/ and NativeBridge/ except the M3G parts that m3g_core.c #includes (they carry an #error guard
+# against separate compilation, so they are told apart by it).
+find "$SRC/minijvm" "$SRC/NativeBridge" \( -name '*.c' -o -name '*.m' \) | sort | while read -r f; do
+  case "$f" in */m3g/src/m3g_loader.c) continue ;; esac  # included by m3g_core.c, without a guard
+  grep -q "do not compile separately" "$f" || echo "$f"
+done > "$WORK/sources.txt"
 
 INCLUDES="-I$SRC/minijvm/jvm -I$SRC/minijvm/utils -I$SRC/minijvm/utils/https -I$SRC/minijvm/utils/https/mbedtls/include -I$SRC -I$SRC/NativeBridge -I$SRC/NativeBridge/m3g/inc -I$SRC/NativeBridge/m3g"
 # -fmodules as in the Xcode project (CLANG_ENABLE_MODULES): m3g's own `Rect` would otherwise clash with MacTypes.h
@@ -45,7 +49,8 @@ build_slice() { # name sdk min-flag arch...
     libtool -static -o "$D/libJ2meRuntime.a" "$D"/*.o 2>&1 | grep -v "has no symbols" || true
     LIBS="$LIBS $D/libJ2meRuntime.a"
   done
-  lipo -create $LIBS -output "$WORK/$NAME.a"
+  # both slices must carry the same library file name (CocoaPods refuses an xcframework whose static libraries differ)
+  mkdir -p "$WORK/lib-$NAME"; lipo -create $LIBS -output "$WORK/lib-$NAME/libJ2meRuntime.a"
 }
 build_slice device iphoneos "-miphoneos-version-min=$MIN_IOS" arm64
 build_slice simulator iphonesimulator "-mios-simulator-version-min=$MIN_IOS" arm64 x86_64
@@ -59,7 +64,7 @@ module J2meRuntime {
   export *
 }
 MAP
-xcodebuild -create-xcframework -library "$WORK/device.a" -headers "$WORK/Headers" -library "$WORK/simulator.a" -headers "$WORK/Headers" -output "$OUT/J2meRuntime.xcframework" >/dev/null
+xcodebuild -create-xcframework -library "$WORK/lib-device/libJ2meRuntime.a" -headers "$WORK/Headers" -library "$WORK/lib-simulator/libJ2meRuntime.a" -headers "$WORK/Headers" -output "$OUT/J2meRuntime.xcframework" >/dev/null
 
 # Runtime resources next to the framework: both jars (already in out*/Runtime from the jar scripts) and the SoundFont.
 [ "$OUT" = "$HERE/out" ] || cp "$HERE/out/Runtime/minijvm_rt.jar" "$OUT/Runtime/minijvm_rt.jar"
