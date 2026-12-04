@@ -733,7 +733,7 @@ static s32 n_createImageFromData(Runtime *runtime, JClass *clazz) {
     s32 offset = env->localvar_getInt(runtime->localvar, 1);
     s32 length = env->localvar_getInt(runtime->localvar, 2);
     if (!arr) { env->push_long(runtime->stack, 0); return RUNTIME_STATUS_NORMAL; }
-    c8 *arrBody = arr->arr_body;
+    c8 *arrBody = jarray_body(arr);
     RenderImage *img = createImageFromData((uint8_t *)arrBody + offset, length);
     env->push_long(runtime->stack, (s64)(intptr_t)img);
     return RUNTIME_STATUS_NORMAL;
@@ -941,8 +941,8 @@ static s32 n_drawRGB(Runtime *runtime, JClass *clazz) {
     RenderContext *rc = rc_acquire(ctxHandle);
     if (!rc || !arr || w <= 0 || h <= 0) { rc_release(rc); return RUNTIME_STATUS_NORMAL; }
 
-    s32 arrLen = arr->arr_length;
-    s32 *srcData = (s32 *)arr->arr_body;
+    s32 arrLen = jarray_length(arr);
+    s32 *srcData = (s32 *)jarray_body(arr);
     CGColorSpaceRef cs = getColorSpace();
     CGContextRef tmpCtx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
         kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
@@ -1004,7 +1004,7 @@ static s32 n_getImageRGB(Runtime *runtime, JClass *clazz) {
     RenderImage *img = img_acquire(imgHandle);
     if (!img || !arr) { img_release(img); return RUNTIME_STATUS_NORMAL; }
 
-    s32 *dstData = (s32 *)arr->arr_body;
+    s32 *dstData = (s32 *)jarray_body(arr);
     uint8_t *srcData = (uint8_t *)CGBitmapContextGetData(img->ctx);
     int imgW = img->width;
 
@@ -1033,8 +1033,8 @@ static s32 n_fillPolygon(Runtime *runtime, JClass *clazz) {
     s32 nPoints = env->localvar_getInt(runtime->localvar, 4);
     RenderContext *rc = rc_acquire(handle);
     if (!rc || !xArr || !yArr || nPoints < 3) { rc_release(rc); return RUNTIME_STATUS_NORMAL; }
-    s32 *xPts = (s32 *)xArr->arr_body;
-    s32 *yPts = (s32 *)yArr->arr_body;
+    s32 *xPts = (s32 *)jarray_body(xArr);
+    s32 *yPts = (s32 *)jarray_body(yArr);
     CGContextBeginPath(rc->ctx);
     CGContextMoveToPoint(rc->ctx, xPts[0], yPts[0]);
     for (int i = 1; i < nPoints; i++) {
@@ -1054,8 +1054,8 @@ static s32 n_drawPolygon(Runtime *runtime, JClass *clazz) {
     s32 nPoints = env->localvar_getInt(runtime->localvar, 4);
     RenderContext *rc = rc_acquire(handle);
     if (!rc || !xArr || !yArr || nPoints < 3) { rc_release(rc); return RUNTIME_STATUS_NORMAL; }
-    s32 *xPts = (s32 *)xArr->arr_body;
-    s32 *yPts = (s32 *)yArr->arr_body;
+    s32 *xPts = (s32 *)jarray_body(xArr);
+    s32 *yPts = (s32 *)jarray_body(yArr);
     CGContextBeginPath(rc->ctx);
     CGContextMoveToPoint(rc->ctx, xPts[0] + 0.5, yPts[0] + 0.5);
     for (int i = 1; i < nPoints; i++) {

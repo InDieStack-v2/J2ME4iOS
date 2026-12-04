@@ -1,11 +1,10 @@
-
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "jvm.h"
 #include "garbage.h"
 #include "jvm_util.h"
+#include "immix.h"
 
 
 /* Stack Initialization */
@@ -123,11 +122,19 @@ Runtime *runtime_create(MiniJVM *jvm) {
     }
     Runtime *runtime = runtime_create_inl(NULL);
     runtime->jvm = jvm;
-//    runtime->jvm = jvm;
+    //    runtime->jvm = jvm;
     return runtime;
 }
 
 void runtime_destroy(Runtime *runtime) {
+    //top runtimes own the per-thread Immix allocation context
+    if (runtime->thrd_info && runtime->thrd_info->top_runtime == runtime &&
+        runtime->jvm && runtime->jvm->collector) {
+        if (runtime->thrd_info->immix_mutator) {
+            immix_mutator_detach((ImmixMutator *) runtime->thrd_info->immix_mutator);
+            runtime->thrd_info->immix_mutator = NULL;
+        }
+    }
     runtime_destroy_inl(runtime);
 }
 
@@ -145,7 +152,7 @@ s32 getRuntimeDepth(Runtime *top) {
         deep++;
         top = top->son;
     }
-    deep--;//top need not
+    deep--; //top need not
     return deep;
 }
 
@@ -179,7 +186,7 @@ void getRuntimeStackWithOutReturn(Runtime *runtime, Utf8String *ustr) {
         if (trun->method) {
             s32 lineNo = -1;
             if (trun->method->converted_code) {
-                lineNo = getLineNumByIndex(trun->method->converted_code, ((s64) trun->pc) - (s64) trun->method->converted_code->code);
+                lineNo = getLineNumByIndex(trun->method->converted_code, ((s64) (intptr_t) trun->pc) - (s64) (intptr_t) trun->method->converted_code->code);
             }
             utf8_append(ustr, trun->method->_this_class->name);
             utf8_append_c(ustr, ".");
@@ -201,7 +208,7 @@ void getRuntimeStack(Runtime *runtime, Utf8String *ustr) {
         if (trun->method) {
             s32 lineNo = -1;
             if (trun->method->converted_code) {
-                lineNo = getLineNumByIndex(trun->method->converted_code, ((s64) trun->pc) - (s64) trun->method->converted_code->code);
+                lineNo = getLineNumByIndex(trun->method->converted_code, ((s64) (intptr_t) trun->pc) - (s64) (intptr_t) trun->method->converted_code->code);
             }
             utf8_append_c(ustr, "    ");
             utf8_append(ustr, trun->method->_this_class->name);
@@ -252,8 +259,6 @@ void getExceptionStack(Runtime *runtime, Utf8String *ustr) {
 }
 
 //======================= localvar =============================
-
-
 
 
 void localvar_setInt_jni(LocalVarItem *localvar, s32 index, s32 val) {

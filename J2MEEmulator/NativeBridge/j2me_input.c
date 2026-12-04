@@ -122,7 +122,7 @@ static s32 n_pollInputEvent(Runtime *runtime, JClass *clazz) {
     utf8_destroy(type_name);
 
     // Fill array
-    s32 *body = (s32 *)arr->arr_body;
+    s32 *body = (s32 *)jarray_body(arr);
     body[0] = evt.type;
     body[1] = evt.x;
     body[2] = evt.y;

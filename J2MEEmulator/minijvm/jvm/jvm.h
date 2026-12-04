@@ -4,15 +4,17 @@
 
 #ifdef __cplusplus
 extern "C" {
-#endif
 
+
+
+#endif
 
 
 //
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
+#include <stddef.h>
 
 #include "../utils/tinycthread.h"
 
@@ -25,18 +27,19 @@ extern "C" {
 #include "../utils/hashset.h"
 
 //=======================  micro define  =============================
-//_JVM_DEBUG  01=thread info, 02=garage&jit info  , 03=class load, 04=method call,  06=all bytecode
+//_JVM_DEBUG  01=thread info, 02=garage  , 03=class_load & jit info, 04=method call,  06=all bytecode
 #define _JVM_DEBUG_LOG_LEVEL 0
-#define _JVM_DEBUG_LOG_TO_FILE 0
 //_JVM_DEBUG_GARBAGE_DUMP 01=count instance , 02=print every object create/destroy
 #define _JVM_DEBUG_GARBAGE_DUMP 0
-#define _JVM_DEBUG_PROFILE 0
+#define _JVM_DEBUG_METHOD_PROFILE 0
+#define _JVM_DEBUG_BYTECODE_PROFILE 0
+#define _JVM_DEBUG_SLOW_CALL_PROFILE _JVM_DEBUG_METHOD_PROFILE
 #define _JVM_DEBUG_GARBAGE 0
 
 
-#define GARBAGE_OVERLOAD_DEFAULT 90  // overload of max heap size ,will active garbage collection
+#define GARBAGE_OVERLOAD_DEFAULT 80  // overload of max heap size ,will active garbage collection
 #define GARBAGE_PERIOD_MS_DEFAULT 10 * 1000
-#define MAX_HEAP_SIZE_DEFAULT  200 * 1024 * 1024
+#define MAX_HEAP_SIZE_DEFAULT  256 * 1024 * 1024
 #define MAX_STACK_SIZE_DEFAULT 4096
 
 
@@ -253,7 +256,7 @@ enum {
     /* 0xC8 */ op_goto_w,
     /* 0xC9 */ op_jsr_w,
     /* 0xCA */ op_breakpoint,
-    /* 0xCB */ op_getstatic_ref,//
+    /* 0xCB */ op_getstatic_ref, //
     /* 0xCC */ op_getstatic_long,
     /* 0xCD */ op_getstatic_int,
     /* 0xCE */ op_getstatic_short,
@@ -323,6 +326,7 @@ enum {
     CONSTANT_METHOD_TYPE = 16,
     CONSTANT_INVOKE_DYNAMIC = 18,
 };
+
 //=======================  typedef  =============================
 
 #if __JVM_LITTLE_ENDIAN__
@@ -331,6 +335,7 @@ typedef union _Short2Char {
         s16 s;
         u16 us;
     };
+
     struct {
         c8 c0;
         c8 c1;
@@ -340,6 +345,7 @@ typedef union _Short2Char {
 typedef union _Int2Float {
     s32 i;
     f32 f;
+
     struct {
         c8 c0;
         c8 c1;
@@ -351,13 +357,16 @@ typedef union _Int2Float {
 typedef union _Long2Double {
     f64 d;
     __refer r;
+
     union {
         s64 l;
+
         struct {
             s32 i0;
             s32 i1;
         } i2l;
     };
+
     struct {
         c8 c0;
         c8 c1;
@@ -372,6 +381,7 @@ typedef union _Long2Double {
 #elif __JVM_BIG_ENDIAN__
 typedef union _Short2Char {
     s16 s;
+
     struct {
         c8 c1;
         c8 c0;
@@ -381,6 +391,7 @@ typedef union _Short2Char {
 typedef union _Int2Float {
     s32 i;
     f32 f;
+
     struct {
         c8 c3;
         c8 c2;
@@ -392,13 +403,16 @@ typedef union _Int2Float {
 typedef union _Long2Double {
     f64 d;
     __refer r;
+
     union {
         s64 l;
+
         struct {
             s32 i1;
             s32 i0;
         } i2l;
     };
+
     struct {
         c8 c7;
         c8 c6;
@@ -460,6 +474,12 @@ enum {
     JVM_EXCEPTION_VMSTOP,
     JVM_EXCEPTION_ILLEGALTHREADSTATE,
     JVM_EXCEPTION_ILLEGALMONITORSTATE,
+    JVM_EXCEPTION_NEGATIVEARRAYSIZE,
+    JVM_EXCEPTION_ARRAYSTORE,
+    JVM_EXCEPTION_ABSTRACTMETHOD,
+    JVM_EXCEPTION_ILLEGALACCESS,
+    JVM_EXCEPTION_INCOMPATIBLECLASSCHANGE,
+    JVM_EXCEPTION_UNSATISFIEDLINK,
 };
 
 enum {
@@ -483,6 +503,7 @@ extern const c8 STR_CLASS_JAVA_LANG_DOUBLE[];
 extern const c8 STR_CLASS_JAVA_LANG_FLOAT[];
 extern const c8 STR_CLASS_JAVA_LANG_OBJECT[];
 extern const c8 STR_CLASS_JAVA_LANG_THREAD[];
+extern const c8 STR_CLASS_JAVA_LANG_THREAD_GROUP[];
 extern const c8 STR_CLASS_JAVA_LANG_INTERRUPTED[];
 extern const c8 STR_CLASS_JAVA_LANG_CLASS[];
 extern const c8 STR_CLASS_JAVA_LANG_CLASSLOADER[];
@@ -497,12 +518,18 @@ extern const c8 STR_CLASS_ORG_MINI_REFLECT_DIRECTMEMOBJ[];
 extern const c8 STR_CLASS_SUN_MISC_LAUNCHER[];
 extern const c8 STR_CLASS_ORG_MINI_REFLECT_REFLECTMETHOD[];
 extern const c8 STR_CLASS_ORG_MINI_VM_VMSTOPEXCEPTION[];
+extern const c8 STR_CLASS_JAVA_LANG_NEGATIVEARRAYSIZE[];
+extern const c8 STR_CLASS_JAVA_LANG_ARRAYSTORE[];
+extern const c8 STR_CLASS_JAVA_LANG_ABSTRACTMETHODERROR[];
+extern const c8 STR_CLASS_JAVA_LANG_ILLEGALACCESSERROR[];
+extern const c8 STR_CLASS_JAVA_LANG_INCOMPATIBLECLASSCHANGEERROR[];
 
 extern const c8 STR_FIELD_STACKFRAME[];
 extern const c8 STR_FIELD_NAME[];
 extern const c8 STR_FIELD_VALUE[];
 extern const c8 STR_FIELD_COUNT[];
 extern const c8 STR_FIELD_OFFSET[];
+extern const c8 STR_FIELD_HASH[];
 extern const c8 STR_FIELD_CLASSHANDLE[];
 extern const c8 STR_FIELD_CLASSLOADER[];
 extern const c8 STR_METHOD_CLINIT[];
@@ -514,9 +541,9 @@ extern const c8 STR_INS_JAVA_LANG_OBJECT[];
 extern const c8 STR_INS_JAVA_LANG_STACKTRACEELEMENT[];
 extern const c8 STR_VM_JAVA_LIBRARY_PATH[];
 extern const c8 STR_VM_SUN_BOOT_CLASS_PATH[];
-extern const c8 STR_VM_JAVA_CLASS_VERSION[];//"java.class.version"
-extern const c8 STR_VM_USER_LANGUAGE[];//"user.language"
-extern const c8 STR_VM_UUID[];//"uuid"
+extern const c8 STR_VM_JAVA_CLASS_VERSION[]; //"java.class.version"
+extern const c8 STR_VM_USER_LANGUAGE[]; //"user.language"
+extern const c8 STR_VM_UUID[]; //"uuid"
 extern const c8 STR_VM_JAVA_CLASS_PATH[];
 extern const c8 STR_JNI_LIB_NOT_FOUND[];
 extern const c8 STR_JNI_ONLOAD_NOT_FOUND[];
@@ -529,14 +556,15 @@ enum {
     METHOD_INVOKE_VIRTUAL,
     METHOD_INVOKE_SPECIAL
 };
+
 /**
  * 内存中几个主要对象的类型，他们是不同的数据结构，但是每种类型的第一个字节都是用来标识此内存对象的类型
  */
 enum {
     MEM_TYPE_NODEF = 0, //0
     MEM_TYPE_CLASS = 1, //1
-    MEM_TYPE_INS = 2,   //2
-    MEM_TYPE_ARR = 4   //3
+    MEM_TYPE_INS = 2, //2
+    MEM_TYPE_ARR = 4 //3
 };
 
 
@@ -571,7 +599,7 @@ enum {
 extern s32 DATA_TYPE_BYTES[DATATYPE_COUNT];
 extern c8 *DATA_TYPE_STR;
 
-//访问标志
+//access flag
 enum {
     ACC_PUBLIC = 0x0001,
     ACC_PRIVATE = 0x0002,
@@ -586,7 +614,8 @@ enum {
     ACC_ABSTRACT = 0x0400,
     ACC_STRICT = 0x0800,
 };
-//类状态
+
+//class status
 enum {
     CLASS_STATUS_RAW,
     CLASS_STATUS_LOADED,
@@ -595,7 +624,8 @@ enum {
     CLASS_STATUS_CLINITING,
     CLASS_STATUS_CLINITED,
 };
-//线程
+
+//thread status
 enum {
     THREAD_STATUS_NEW,
     THREAD_STATUS_RUNNING,
@@ -605,7 +635,7 @@ enum {
     THREAD_STATUS_ZOMBIE,
 };
 
-//指令指行返回状态
+//method execute status
 enum {
     RUNTIME_STATUS_NORMAL,
     RUNTIME_STATUS_EXCEPTION,
@@ -613,13 +643,14 @@ enum {
     RUNTIME_STATUS_INTERRUPT,
 };
 
-//指令指行返回状态
+//jvm status
 enum {
     JVM_STATUS_UNKNOW,
     JVM_STATUS_INITING,
     JVM_STATUS_RUNNING,
     JVM_STATUS_STOPED,
 };
+
 //======================= global var =============================
 
 extern c8 *INST_NAME[];
@@ -627,7 +658,7 @@ extern c8 *INST_NAME[];
 extern JniEnv jnienv;
 
 //==============profile============
-#if _JVM_DEBUG_PROFILE
+#if _JVM_DEBUG_BYTECODE_PROFILE
 
 #define INST_COUNT 0xEF
 typedef struct _ProfileDetail {
@@ -643,6 +674,42 @@ void profile_init();
 void profile_put(u8 instruct_code, s64 cost_add, s64 count_add);
 
 void profile_print();
+
+#endif
+
+#if _JVM_DEBUG_METHOD_PROFILE
+
+void profile_method_print(MiniJVM *jvm);
+
+void profile_method_reset(MiniJVM *jvm);
+
+void profile_method_get_all(MiniJVM *jvm, ArrayList *all);
+
+#endif
+
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+
+s32 is_valid_method_info(MiniJVM *jvm, MethodInfo *method);
+
+void profile_slow_call_watch_method(MiniJVM *jvm, MethodInfo *method, s64 threshold_ns);
+
+void profile_slow_call_unwatch_method(MiniJVM *jvm, MethodInfo *method);
+
+void profile_slow_call_clear_watch(MiniJVM *jvm);
+
+void profile_slow_call_clear_cache(MiniJVM *jvm);
+
+void profile_slow_call_enter(Runtime *runtime, MethodInfo *method, s64 start_ns);
+
+void profile_slow_call_record(Runtime *runtime, MethodInfo *method, s64 spent_ns);
+
+void profile_slow_call_remove_class_cache(MiniJVM *jvm, Utf8String *class_name);
+
+u32 profile_slow_call_get_method_id(MiniJVM *jvm, MethodInfo *method);
+
+MethodInfo *profile_slow_call_get_method_by_id(MiniJVM *jvm, u32 method_id);
+
+void profile_slow_call_unregister_class(MiniJVM *jvm, JClass *clazz);
 
 #endif
 
@@ -664,20 +731,41 @@ void profile_print();
 #define GCFLAG_JTHREAD_GET(reg_v) (0x08 & reg_v)
 #define GCFLAG_JTHREAD_CLEAR(reg_v) (reg_v = ((~0x08) & reg_v))
 
+/* Object header: the three GC links live in external structures
+ * (registration ArrayLists / GcTempRootTable / classic_pending), the body
+ * pointer slot is gone — fields and elements are inline storage. */
 typedef struct _MemoryBlock {
-
-    JClass *clazz;
-    struct _MemoryBlock *next; //reg for gc
-    struct _MemoryBlock *hold_next;  //hold by thread
-    struct _MemoryBlock *tmp_next;  //for gc finalize
-    ThreadLock *volatile thread_lock;
-
-    s32 heap_size;//objsize of jclass or jarray or jclass , but not memoryblock
-    u8 type;//type of array or object runtime,class
-    u8 garbage_mark;
-    u8 gcflag; //flag for weak / finalize / reg / classloader
-    u8 arr_type_index;
+    JClass *clazz; //x64:  0..7
+    ThreadLock *volatile thread_lock; //x64:  8..15
+    s32 heap_size; //x64: 16..19
+    u8 type; //x64: 20
+    u8 garbage_mark; //x64: 21
+    u8 gcflag; //x64: 22
+    u8 arr_type_index; //x64: 23
 } MemoryBlock;
+
+/* GC registration, thread temp roots and finalize pending state live in
+ * external structures rather than consuming per-object header space. */
+
+/* Per-thread temporary root entry (replaces MemoryBlock.hold_next).
+ * Repeated holds of the same object bump ref_count; the object is only
+ * unrooted when the count drops to zero. */
+typedef struct _GcTempRootEntry {
+    Instance *object;
+    u32 ref_count;
+} GcTempRootEntry;
+
+#define GC_TEMP_ROOT_INLINE_CAPACITY 16
+
+typedef struct _GcTempRootTable {
+    GcTempRootEntry *entries;
+    s32 count;
+    s32 capacity;
+    /* JNI helpers normally hold only a handful of values.  Keeping the
+     * common case inline removes an allocation and leaves a reserve that is
+     * available even while native memory is tight. */
+    GcTempRootEntry inline_entries[GC_TEMP_ROOT_INLINE_CAPACITY];
+} GcTempRootTable;
 
 void memoryblock_destroy(__refer ref);
 
@@ -690,6 +778,7 @@ struct _PeerClassLoader {
     ArrayList *classpath;
     Hashtable *classes;
     //
+    u8 in_pending_destroy; //immix gc: capture flag, destroy deferred to post-resume
 };
 
 PeerClassLoader *classloader_create(MiniJVM *jvm);
@@ -769,7 +858,6 @@ typedef struct _ConstantInteger {
 typedef struct _ConstantFloat {
     ConstantItem item;
     f32 value;
-
 } ConstantFloat;
 
 typedef struct _ConstantLong {
@@ -789,7 +877,6 @@ typedef struct _ConstantClassRef {
     //
     Utf8String *name;
     JClass *clazz;
-
 } ConstantClassRef;
 
 typedef struct _ConstantStringRef {
@@ -809,6 +896,16 @@ typedef struct _ConstantFieldRef {
     Utf8String *clsName;
 } ConstantFieldRef;
 
+/* dynamic dispatch plan for virtual/interface call sites: resolved once
+ * (cold path, under lock_cloader) and immutable afterwards, so the
+ * steady state is a lock-free read of publish-time tables */
+enum {
+    DISP_UNRESOLVED = 0,
+    DISP_VTABLE, //slot indexes receiver_class->vtable
+    DISP_ITABLE, //slot indexes the row of disp_owner inside receiver_class->itable
+    DISP_LINK_ERROR, //resolution failed: every call takes the throwing slow path
+};
+
 typedef struct _ConstantMethodRef {
     ConstantItem item;
     u16 classIndex;
@@ -820,8 +917,38 @@ typedef struct _ConstantMethodRef {
     Utf8String *name;
     Utf8String *descriptor;
     Utf8String *clsName;
-    Pairlist *virtual_methods;
+    /* Immutable after release-publication of kind. All accesses to kind
+     * use dispatch_kind_load/store, including readers under the link lock. */
+    volatile s32 disp_kind;
+    s32 disp_slot;
+    JClass *disp_owner;
+    JClass *symbolic_owner;
 } ConstantMethodRef, ConstantInterfaceMethodRef;
+
+#if defined(_MSC_VER) || defined(__GNUC__)
+static inline s32 dispatch_kind_load(ConstantMethodRef *cmr) {
+    return ATOMIC_LOAD_ACQUIRE32(&cmr->disp_kind);
+}
+
+static inline void dispatch_kind_store(ConstantMethodRef *cmr, s32 kind) {
+    ATOMIC_STORE_RELEASE32(&cmr->disp_kind, kind);
+}
+#else
+/* One shared mutex, not a separate header-local lock per translation unit. */
+static pthread_mutex_t dispatch_publish_mutex = PTHREAD_MUTEX_INITIALIZER;
+s32 dispatch_kind_load(ConstantMethodRef *cmr) {
+    s32 kind;
+    pthread_mutex_lock(&dispatch_publish_mutex);
+    kind = cmr->disp_kind;
+    pthread_mutex_unlock(&dispatch_publish_mutex);
+    return kind;
+}
+void dispatch_kind_store(ConstantMethodRef *cmr, s32 kind) {
+    pthread_mutex_lock(&dispatch_publish_mutex);
+    cmr->disp_kind = kind;
+    pthread_mutex_unlock(&dispatch_publish_mutex);
+}
+#endif
 
 typedef struct _ConstantMethodHandle {
     ConstantItem item;
@@ -851,19 +978,20 @@ typedef struct _ConstantPool {
     ArrayList *methodRef;
     ArrayList *interfaceMethodRef;
 } ConstantPool;
+
 //============================================
 
 typedef struct _InterfacePool {
     ConstantClassRef *clasz;
     s32 clasz_used;
 } InterfacePool;
+
 //============================================
 
 typedef struct _AttributeInfo {
     u16 attribute_name_index;
     s32 attribute_length;
     u8 *info;
-
 } AttributeInfo;
 
 //============================================
@@ -890,7 +1018,11 @@ typedef struct _LocalVarTable {
 
 typedef struct _SwitchTable SwitchTable;
 
-typedef s32 (*jit_func)(MethodInfo *method, Runtime *runtime);
+/* compiled java method entry: deliberately the same shape as
+ * java_native_fun below, so a JIT body and a JNI native are one callable
+ * kind (runtime first, clazz second) and call sites share one sequence.
+ * The method identity is read from runtime->method inside the body. */
+typedef s32 (*jit_func)(Runtime *runtime, JClass *clazz);
 
 struct _CodeAttribute {
     u16 attribute_name_index;
@@ -899,27 +1031,39 @@ struct _CodeAttribute {
     u16 max_locals;
     s32 code_length;
     u8 *code; // [code_length];
-    u8 *bytecode_for_jit; // [code_length];
+    u8 *bytecode_for_jit; // [code_length]; pristine classfile bytecode: runtime rewrites hit `code`, jit (and JDWP Bytecodes) read this
     spinlock_t compile_lock;
+
     struct _Jit {
         jit_func func;
+        /* released machine-code entry for JIT->JIT direct calls: published
+         * (MEMORY_BARRIER + plain store) only after func/len/metadata are all
+         * initialized; callers read it with acquire ordering.  NULL while
+         * compiling / for targets that must keep the generic entry. */
+        __refer direct_entry;
         s32 len;
         volatile s32 state;
         volatile s32 interpreted_count;
-        SwitchTable *switchtable;//a table that compile switch ,fill in jump address
+        /* hot-int-local cache slots chosen at compile time; an OSR entry
+         * must preload the same S2/S3 registers the body expects */
+        s16 hot_local[2];
+        /* bc_pos -> OSR trampoline machine code (see jit_osr_execute) */
+        Pairlist *osr_entry_list;
+        SwitchTable *switchtable; //a table that compile switch ,fill in jump address
         struct _ExceptionJumpTable {
-            __refer exception_handle_jump_ptr;//a ptr list for exception jump, size= exceptiontable.length
+            __refer exception_handle_jump_ptr; //a ptr list for exception jump, size= exceptiontable.length
             s32 bc_pos;
         } *ex_jump_table;
+
         __refer interrupt_handle_jump_ptr;
     } jit;
+
     u16 exception_table_length;
     ExceptionTable *exception_table; //[exception_table_length];
     u16 line_number_table_length;
     LineNumberTable *line_number_table;
     u16 local_var_table_length;
     LocalVarTable *local_var_table;
-
 };
 
 //============================================
@@ -963,14 +1107,16 @@ typedef struct _ElementValue ElementValue;
 // Element value structure for annotation elements
 struct _ElementValue {
     u8 tag;
+
     union {
-        u16 const_value_index;  // For primitive types and strings
+        u16 const_value_index; // For primitive types and strings
         struct {
             u16 type_name_index;
             u16 const_name_index;
         } enum_const_value;
-        u16 class_info_index;   // For class types
-        struct _Annotation *annotation_value;  // For annotation types
+
+        u16 class_info_index; // For class types
+        struct _Annotation *annotation_value; // For annotation types
         struct {
             u16 num_values;
             ElementValue *values;
@@ -1012,7 +1158,7 @@ struct _FieldInfo {
     Utf8String *signature;
     RuntimeVisibleAnnotationsAttr *annotationsAttr;
     JClass *_this_class;
-    u16 offset;//字段的偏移地址，静态字段存放在class中
+    u16 offset; //字段的偏移地址，静态字段存放在class中
     u16 offset_instance;
     //
     u8 datatype_idx;
@@ -1026,6 +1172,7 @@ typedef struct _FieldPool {
     FieldInfo *field;
     s32 field_used;
 } FieldPool;
+
 //============================================
 
 struct _MethodInfo {
@@ -1043,7 +1190,7 @@ struct _MethodInfo {
     java_native_fun native_func;
     Pairlist *breakpoint;
     Pairlist *pos_2_label; //for jit
-    Pairlist *jump_2_pos;  //for jit
+    Pairlist *jump_2_pos; //for jit
     s16 para_slots;
     s16 para_count_with_this;
     s16 return_slots;
@@ -1054,25 +1201,79 @@ struct _MethodInfo {
     u16 descriptor_index;
     u16 attributes_count;
     //
+    s16 _vtable_index;
+    s16 _itable_index;
+    //
     u8 is_native;
     u8 is_jit;
     u8 is_sync;
     u8 is_static;
     u8 is_getter;
     u8 is_setter;
+#if _JVM_DEBUG_METHOD_PROFILE
+    s64 profile_total_time;
+    s64 profile_count;
+    s64 profile_max_time;
+#endif
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    s64 slow_profile_threshold_ns;
+    u8 slow_profile_excluded;
+    u16 slow_profile_method_id;
+    u32 slow_profile_uni_method_id;
+#endif
 };
+
+/* ---------------- interface dispatch tables ----------------
+ *
+ * Each interface owns a read-only signature layout (built once at its
+ * preparation, never modified): inherited signatures first (keeping the
+ * superinterface slot numbers stable), then own declarations.  A class
+ * that implements interfaces gets one itable row per interface of its
+ * closure, filled with the method the receiver dispatches to for each
+ * signature (unified selector), or a slot status when there is no
+ * executable target.  Everything is immutable after the class reaches
+ * CLASS_STATUS_PREPARED, so dispatch reads need no locks. */
+
+enum {
+    ISLOT_OK = 0, //methods[slot] is the target
+    ISLOT_ABSTRACT, //no concrete implementation
+    ISLOT_CONFLICT, //multiple maximally-specific defaults
+    ISLOT_ACCESS_ERROR, //selected class method is not public
+};
+
+typedef struct _IfaceSlot {
+    Utf8String *name;
+    Utf8String *descriptor;
+} IfaceSlot;
+
+typedef struct _IfaceLayout {
+    s32 slot_count;
+    IfaceSlot *slots; //[slot_count]
+} IfaceLayout;
+
+typedef struct _ItableEntry {
+    MethodInfo **methods; //[iface layout slot_count]
+    u8 *status; //[iface layout slot_count] ISLOT_*
+    s32 slot_count;
+} ItableEntry;
+
+typedef struct _Itable {
+    JClass **interfaces; //[itable_length] row owner identity
+    ItableEntry *entries; //[itable_length]
+} Itable;
+
 //============================================
 
 typedef struct _MethodPool {
     MethodInfo *method;
     s32 method_used;
 } MethodPool;
+
 //============================================
 
 typedef struct _AttributePool {
     AttributeInfo *attribute;
     s32 attribute_used;
-
 } AttributePool;
 
 
@@ -1084,18 +1285,19 @@ typedef struct _AttributePool {
 struct _ClassType {
     MemoryBlock mb;
     JClass *superclass;
-    __refer *constant_item_ptr;//存放常量池项目地址
-    s32 constant_item_count;//总数
+    JClass *component_class; // immediate component type for array classes
+    __refer *constant_item_ptr; //存放常量池项目地址
+    s32 constant_item_count; //总数
 
     //类变量及实例变量的参数
-    s32 field_instance_start;//实例变量模板起始起址，继承自父类的变量放在前面
+    s32 field_instance_start; //实例变量模板起始起址，继承自父类的变量放在前面
     s32 field_instance_len; //非静态变量长度
     s32 field_static_len; //静态变量内存长度
     c8 *field_static; //静态变量内存地址
 
     //
     Instance *ins_class; //object of java.lang.Class
-    Instance *jloader;// java classloader
+    Instance *jloader; // java classloader
 
     //public:
     s32 (*_load_class_from_bytes)(struct _ClassType *_this, ByteBuf *buf);
@@ -1117,16 +1319,24 @@ struct _ClassType {
     AttributePool attributePool;
 
     //for array class
-    Pairlist *arr_class_type;//for object array create speedup,left is utf8 index of class, right is arr class
-    ArrayList *insFieldPtrIndex;//for optmize , save object pointer field index
+    Pairlist *arr_class_type; //for object array create speedup,left is utf8 index of class, right is arr class
+    ArrayList *insFieldPtrIndex; //for optmize , save object pointer field index
     ArrayList *staticFieldPtrIndex; //save static field index
     ArrayList *supers; //cache superclass and interfaces , for checkcast and instanceof
 
     //
     s8 status;
-    u8 is_primitive;//primitive data type int/long/short/char/short/byte/float/double
-    u8 is_jcloader;//is java classoader
-    u8 is_weakref;//
+    u8 is_primitive; //primitive data type int/long/short/char/short/byte/float/double
+    u8 is_jcloader; //is java classoader
+    u8 is_weakref; //
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    u16 slow_profile_class_id;
+#endif
+    MethodInfo **vtable;
+    s32 vtable_length;
+    struct _Itable *itable;
+    s32 itable_length;
+    IfaceLayout *iface_layout; //interfaces only: own slot->signature layout
 };
 
 
@@ -1152,15 +1362,30 @@ void find_supers(JClass *clazz, Runtime *runtime);
 
 s32 class_prepar(Instance *loader, JClass *clazz, Runtime *runtime);
 
+/* unified dynamic-dispatch entry points (class.c).  resolve_dispatch_plan
+ * is the cold/link path (lock_cloader held by the caller on first
+ * execution); select_dispatch_target acquires that lock only while
+ * unresolved. Its steady state reads immutable tables without locking.
+ * Both return 0 with *target set (select only), or a JVM_EXCEPTION_*
+ * that the caller must raise at the call site. */
+s32 resolve_dispatch_plan(Runtime *caller, ConstantMethodRef *cmr, u8 opcode);
+
+s32 select_dispatch_target(Runtime *caller, ConstantMethodRef *cmr, Instance *receiver,
+                           u8 opcode, MethodInfo **target);
+
+/* Steady-state variant for callers that already acquired disp_kind. */
+s32 select_dispatch_target_resolved(ConstantMethodRef *cmr, Instance *receiver,
+                                    u8 opcode, s32 kind, MethodInfo **target);
+
 void _class_optimize(JClass *clazz);
 
 void class_clinit(JClass *clazz, Runtime *runtime);
 
-void class_clear_cached_virtualmethod(MiniJVM *jvm, JClass *tgt);
+void class_build_vtable(JClass *clazz);
 
 void printClassFileFormat(
 
-        ClassFileFormat *cff
+    ClassFileFormat *cff
 );
 
 s32 _class_method_info_destroy(JClass *clazz);
@@ -1187,14 +1412,90 @@ void class_clear_refer(PeerClassLoader *cloader, JClass *clazz);
 
 struct _InstanceType {
     MemoryBlock mb;
-    //
-    union {
-        c8 *obj_fields; //object fieldRef body
-        c8 *arr_body;//array body
-    };
-    s32 arr_length;
-
+    /* Java instance fields follow inline at JVM_OBJECT_BODY_OFFSET */
 };
+
+/* Array layout: shared 24B MemoryBlock + length + reserved (must stay 0,
+ * never holds a Java reference) so the element area is 8-byte aligned. */
+typedef struct _JArrayHeader {
+    MemoryBlock mb; //x64:  0..23
+    s32 length; //x64: 24..27
+    u32 reserved; //x64: 28..31, zeroed on creation
+    /* array elements follow inline at JVM_ARRAY_BODY_OFFSET */
+} JArrayHeader;
+
+/* ================ object layout access layer ================
+ * Single place that knows where instance fields, array length and
+ * array elements live. All runtime code must use these accessors
+ * (JIT emitters use the central JVM_*_OFFSET description instead),
+ * never the obj_fields / arr_body / arr_length members directly.
+ * Fields/elements are inline storage behind a fixed header
+ * (24B object / 32B array on x64).
+ * ============================================================ */
+
+#define JVM_OBJECT_BODY_OFFSET  ((s32) sizeof(Instance))
+#define JVM_ARRAY_LENGTH_OFFSET ((s32) offsetof(JArrayHeader, length))
+#define JVM_ARRAY_BODY_OFFSET   ((s32) sizeof(JArrayHeader))
+
+static inline c8 *instance_fields(Instance *ins) {
+    return ins ? (c8 *) ins + JVM_OBJECT_BODY_OFFSET : NULL;
+}
+
+static inline const c8 *instance_fields_const(const Instance *ins) {
+    return ins ? (const c8 *) ins + JVM_OBJECT_BODY_OFFSET : NULL;
+}
+
+static inline s32 jarray_length(Instance *arr) {
+    return arr ? ((JArrayHeader *) (void *) arr)->length : 0;
+}
+
+static inline void jarray_set_length(Instance *arr, s32 length) {
+    ((JArrayHeader *) (void *) arr)->length = length;
+}
+
+static inline c8 *jarray_body(Instance *arr) {
+    return arr ? (c8 *) arr + JVM_ARRAY_BODY_OFFSET : NULL;
+}
+
+static inline const c8 *jarray_body_const(const Instance *arr) {
+    return arr ? (const c8 *) arr + JVM_ARRAY_BODY_OFFSET : NULL;
+}
+
+/* generic data base for Unsafe-style access: arrays return the element
+ * area, plain objects the field area */
+static inline c8 *instance_data_base(Instance *ins) {
+    if (!ins) return NULL;
+    return ins->mb.type == MEM_TYPE_ARR ? jarray_body(ins) : instance_fields(ins);
+}
+
+#define JVM_INSTANCE_HEADER_SIZE ((s32) sizeof(Instance))
+#define JVM_ARRAY_HEADER_SIZE    ((s32) sizeof(JArrayHeader))
+
+/* Total requested size of a plain object (header + inline fields),
+ * -1 on overflow. */
+static inline s32 jvm_instance_alloc_size(JClass *clazz) {
+    if (!clazz || clazz->field_instance_len < 0) return -1;
+    s64 total = (s64) JVM_INSTANCE_HEADER_SIZE + (s64) clazz->field_instance_len;
+    return total > INT32_MAX ? -1 : (s32) total;
+}
+
+/* Total requested size of an array (header + inline elements), -1 on
+ * negative count / invalid width / overflow. */
+static inline s32 jvm_array_alloc_size(s32 arr_type_index, s32 count) {
+    if (count < 0 || arr_type_index < 0 || arr_type_index >= DATATYPE_COUNT) return -1;
+    if (DATA_TYPE_BYTES[arr_type_index] <= 0) return -1;
+    s64 total = (s64) JVM_ARRAY_HEADER_SIZE + (s64) DATA_TYPE_BYTES[arr_type_index] * count;
+    return total > INT32_MAX ? -1 : (s32) total;
+}
+
+/* Compile-time layout checks (C99 negative-array form). The 24/32B
+ * acceptance values are enforced on 64-bit builds; 32-bit builds keep
+ * their natural 16/24B layout. */
+typedef char jvm_static_assert_mb_x64[(sizeof(void *) != 8 || sizeof(MemoryBlock) == 24) ? 1 : -1];
+typedef char jvm_static_assert_ins_x64[(sizeof(void *) != 8 || sizeof(Instance) == 24) ? 1 : -1];
+typedef char jvm_static_assert_arrhdr_x64[(sizeof(void *) != 8 || sizeof(JArrayHeader) == 32) ? 1 : -1];
+typedef char jvm_static_assert_arrlen_off[(offsetof(JArrayHeader, length) == sizeof(Instance)) ? 1 : -1];
+typedef char jvm_static_assert_body_align[(JVM_OBJECT_BODY_OFFSET % 8 == 0 && JVM_ARRAY_BODY_OFFSET % 8 == 0) ? 1 : -1];
 
 
 Instance *instance_create(Runtime *runtime, JClass *clazz);
@@ -1310,38 +1611,48 @@ JClass *getClassByConstantClassRef(JClass *clazz, s32 index, Runtime *runtime);
 
 //======================= runtime =============================
 
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+typedef struct _SlowCallTraceCtx SlowCallTraceCtx;
+#endif
+
 struct _JavaThreadInfo {
-//    MiniJVM *jvm;
+    //    MiniJVM *jvm;
     Instance *jthread;
     Instance *context_classloader;
     Runtime *top_runtime;
     MemoryBlock pack;
-    MemoryBlock *tmp_holder;//for jni hold java object
-    MemoryBlock *objs_header;//link to new instance, until garbage accept
-    MemoryBlock *objs_tailer;//link to last instance, until garbage accept
-    MemoryBlock *curThreadLock;//if thread is locked ,the filed save the lock
+    GcTempRootTable temp_roots; //jni temp roots for this thread, refcounted
+    ArrayList *objs_array; //thread's registered objects, spliced to the GC at pause
+    ThreadLock *owned_lock_head; //monitors this thread currently owns (intrusive chain)
+    ThreadLock *waiting_lock; //monitor parked in Object.wait()
+    ThreadLock *entering_lock; //monitor blocked in monitorenter
+    MemoryBlock *curThreadLock; //if thread is locked ,the filed save the lock
+    ArrayList *held_locks; //list of locks held by this thread for precise debugging (JDWP only)
+    MemoryBlock *pending_release_lock; //lock that needs to be released for suspension (JDWP only)
+    struct ImmixMutator *immix_mutator; //per-thread Immix allocation context (block backend)
 
-    ArrayList *stacktrack;  //save methodrawindex, the pos 0 is the throw point
-    ArrayList *lineNo;  //save methodrawindex, the pos 0 is the throw point
+    ArrayList *stacktrack; //save methodrawindex, the pos 0 is the throw point
+    ArrayList *lineNo; //save methodrawindex, the pos 0 is the throw point
 
-    s64 objs_heap_of_thread;// heap use for objs_header, if translate to gc ,the var need clear to 0
+    s64 objs_heap_of_thread; // heap use for objs_array, cleared when spliced to the GC
     spinlock_t lock;
-    u16 volatile suspend_count;//for jdwp suspend ,>0 suspend, ==0 resume
-    u16 volatile no_pause;  //can't pause when clinit
+    u16 volatile suspend_count; //for jdwp suspend ,>0 suspend, ==0 resume
+    u16 volatile no_pause; //can't pause when clinit
     u8 volatile thread_status;
     u8 volatile is_suspend;
     u8 volatile is_unparked;
-    u8 volatile is_blocking;// some of native method will enter blocking state
+    u8 volatile is_blocking; // some of native method will enter blocking state
     u8 volatile is_stop; //thread is marked as stop status, need set is_interrupt=1 also
     u8 volatile is_interrupt; //thread is marked as interrupt, set by Thread.interrupt();
-    u8 type;// gc /jdwp /normal
+    u8 type; // gc /jdwp /normal
 
     thrd_t pthread;
     //调试器相关字段
     JdwpStep *jdwp_step;
-
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    SlowCallTraceCtx *slow_call_ctx;
+#endif
 };
-
 
 
 /* Stack Frame */
@@ -1362,6 +1673,7 @@ typedef struct _StackEntry {
         s32 ivalue;
         u32 uivalue;
     };
+
     union {
         __refer rvalue;
         Instance *ins;
@@ -1383,8 +1695,8 @@ struct _Runtime {
     u8 *pc;
     JavaThreadInfo *thrd_info;
     MemoryBlock *lock;
-    Runtime *son;//sub method's runtime
-    Runtime *parent;//father method's runtime
+    Runtime *son; //sub method's runtime
+    Runtime *parent; //father method's runtime
     RuntimeStack *stack;
     LocalVarItem *localvar;
     __refer jit_exception_jump_ptr;
@@ -1393,11 +1705,42 @@ struct _Runtime {
 
     //
     union {
-        Runtime *runtime_pool_header;// cache runtimes for performance
-        Runtime *next;  //for runtime pools linklist
+        Runtime *runtime_pool_header; // cache runtimes for performance
+        Runtime *next; //for runtime pools linklist
     };
 
     JniEnv *jnienv;
+
+    //shared local var for opcode , this usually in cache 1
+    StackEntry entry;
+    FieldInfo *fi;
+    MethodInfo *m;
+    Instance *ins;
+    ConstantMethodRef *cmr;
+    ConstantFieldRef *cfr;
+    JClass *other;
+    Utf8String *ustr;
+    ConstantInvokeDynamic *cid;
+    BootstrapMethod *bootMethod;
+    c8 const *err_msg;
+    c8 *ptr;
+    __refer rval1, rval2;
+    s32 ival1, ival2;
+    f64 dval1, dval2;
+    f32 fval1, fval2;
+    s64 lval1, lval2;
+    s32 idx;
+    s32 offset;
+    s32 count;
+    u8 in_pending_destroy; //immix gc: runtime destruction deferred to post-resume
+    u8 *jdwp_bp_skip_pc; //jdwp: pc of last reported breakpoint, suppress re-report until pc moves
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    s64 slow_profile_start_at;
+    s64 slow_profile_child_spent;
+    s64 slow_profile_gc_pause_at_enter;
+    u32 slow_profile_node_id;
+    u8 slow_profile_in_trace;
+#endif
 };
 
 //======================= stack =============================
@@ -1447,7 +1790,7 @@ static inline s32 stack_size(RuntimeStack *stack) {
 
 /* push Integer */
 static inline void push_int(RuntimeStack *stack, s32 value) {
-    stack->sp->ivalue = value;//clear 64bit
+    stack->sp->ivalue = value; //clear 64bit
     ++stack->sp;
 }
 
@@ -1527,7 +1870,6 @@ static inline void push_entry(RuntimeStack *stack, StackEntry *entry) {
 static inline void pop_entry(RuntimeStack *stack, StackEntry *entry) {
     stack->sp--;
     *entry = *stack->sp;
-
 }
 
 static inline void pop_empty(RuntimeStack *stack) {
@@ -1801,7 +2143,7 @@ struct _JNIENV {
 
     void (*instance_release_from_thread)(Instance *ref, Runtime *runtime);
 
-    void (*instance_hold_to_thread)(Instance *ref, Runtime *runtime);
+    s32 (*instance_hold_to_thread)(Instance *ref, Runtime *runtime);
 
     s32 (*execute_method)(MethodInfo *method, Runtime *runtime);
 
@@ -1836,7 +2178,6 @@ struct _JNIENV {
     void (*jthread_set_daemon_value)(Instance *ins, Runtime *runtime, s32 daemon);
 
     s32 (*get_jvm_state)(MiniJVM *jvm);
-
 };
 
 typedef struct _ShortCut {
@@ -1844,6 +2185,7 @@ typedef struct _ShortCut {
     FieldInfo *string_offset;
     FieldInfo *string_count;
     FieldInfo *string_value;
+    FieldInfo *string_hash;
     //java.lang.StringBuilder
     FieldInfo *stringbuilder_value;
     FieldInfo *stringbuilder_count;
@@ -1912,21 +2254,76 @@ typedef struct _ShortCut {
 } ShortCut;
 
 
+/* Java object monitor state (design: ai/object-header-threadlock-owned-chain-design.md).
+ * Flat OS mutex held ONCE across the whole synchronized region; java
+ * re-entry is recursion_count only. The owner chain is an intrusive
+ * doubly-linked list on JavaThreadInfo so a force-stopped thread can
+ * release every monitor it still owns. metadata_lock publishes owner /
+ * counts / chain state (never block on mutex_lock while holding it). */
 struct _ThreadLock {
     cnd_t thread_cond;
-    mtx_t mutex_lock; //互斥锁
-    void *owner_thread; // 锁的所有者线程
-    int count; // 重入计数
+    mtx_t mutex_lock; //held once per synchronized region (mtx_timed, non-recursive)
+
+    JavaThreadInfo *owner_thread; //current owner (NULL when free/waiting)
+    u32 recursion_count; //java re-entry depth
+
+    MemoryBlock *object; //reverse pointer: held/waiting/entering GC root
+
+    ThreadLock *owner_prev; //intrusive owner chain
+    ThreadLock *owner_next;
+
+    u32 enter_waiter_count; //threads blocked in monitorenter
+    u32 wait_waiter_count; //threads parked in Object.wait()
+    spinlock_t metadata_lock; //publishes owner/counts/chain
 };
+
+typedef struct _SlowCallProfile {
+    ArrayList *stack_cache;
+    spinlock_t lock;
+    s32 cache_limit;
+    Hashtable *class_by_id;
+    Hashtable *method_by_id;
+    u16 next_class_id;
+} SlowCallProfile;
+
+typedef struct _SlowCallNodeRec {
+    u32 node_id;
+    u32 parent_node_id;
+    u32 method_id;
+    u32 flags;
+    s64 total_ns;
+    s64 self_ns;
+} SlowCallNodeRec;
+
+typedef struct _SlowCallSnapshot {
+    ByteBuf *payload;
+    u64 ts_ms;
+    s64 spent_ns;
+    u32 root_method_id;
+    u32 node_count;
+} SlowCallSnapshot;
+
+struct _SlowCallTraceCtx {
+    Runtime *root_runtime;
+    MethodInfo *root_method;
+    s64 threshold_ns;
+    s64 start_ns;
+    u32 next_node_id;
+    u32 node_used;
+    u32 node_cap;
+    SlowCallNodeRec *nodes;
+};
+
 //======================= Jvm =============================
 struct _MiniJVM {
     PeerClassLoader *boot_classloader;
     ArrayList *classloaders;
     spinlock_t lock_cloader;
 
-    Hashtable *table_jstring_const;//for cache same string
+    Hashtable *table_jstring_const; //for cache same string
 
     ThreadLock threadlock;
+    spinlock_t monitor_create_lock; //guards lazy ThreadLock creation (objects)
 
     Utf8String *startup_dir;
 
@@ -1935,26 +2332,29 @@ struct _MiniJVM {
     Hashtable *sys_prop;
 
     GcCollector *collector;
-    ArrayList *shutdown_hook;//shutdown hook ,it contains thread instance
+    Instance *out_of_memory_error; //preallocated: allocation failure cannot allocate its exception
+    ArrayList *shutdown_hook; //shutdown hook ,it contains thread instance
+    c8 *gc_backend; //NULL|immix|malloc , select the Java object allocation backend
 
     ShortCut shortcut;
 
     JdwpServer *jdwpserver;
-    s32 jdwp_enable;// 0:disable java debug , 1:enable java debug and disable jit
+    s32 jdwp_enable; // 0:disable java debug , 1:enable java debug and disable jit
     s32 jdwp_suspend_on_start;
-    s64 max_heap_size;
+    s32 jdwp_port;
+    s64 max_heap_size; //current adaptive soft limit for Java objects
+    s64 max_vm_memory; //final safety ceiling (0 derives as 4 * Xmx)
     s32 heap_overload_percent;
     s64 garbage_collect_period_ms;
 
     JniEnv *env;
 
     s32 jvm_state;
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    SlowCallProfile slow_call_profile;
+#endif
 };
 
-
-void open_log(void);
-
-void close_log(void);
 
 c8 *getMajorVersionString(u16 major_number);
 

@@ -1,14 +1,18 @@
-# Where the runtime jar comes from
+# Where the runtime comes from
 
-`J2MEEmulator/Resources/jars/minijvm_rt.jar` (the miniJVM runtime classes: `java.*`, `javax.microedition.io`, `org.mini.*`)
-has no source in this repository. It was checked against upstream (2026-12-04):
+The miniJVM runtime is upstream **miniJVM 2.3.0**, commit `31833808907c52860dd9d6ce65e6e73f791940c4` of
+https://github.com/digitalgust/miniJVM (master after the licensing cleanup of upstream issue #98, 2026-12-04).
 
-- Upstream: https://github.com/digitalgust/miniJVM (C code MIT; its `minijvm/java` directory, which this jar is built from, is GPL-2.0 per its `LICENSE`, and no classpath exception file exists at this tag).
-- Commit: `47c00ad743e01417b05e09d1a7b0294c5dfb31f3` (tag `2.0.0`).
-- Rebuilt with `build/build-runtime-jar.sh` (JDK 21, `javac --release 8`): the same 876 files, and the same bytecode (only the
-  JAR manifest and the file layout of eight `java/util/HashMap$*` classes differ, with no difference in their bytecode).
-- The C interpreter in `J2MEEmulator/minijvm/` is the same upstream tag with local patches (`jvm.c` and `garbage.c` only,
-  about 40 changed lines); every other C file in `minijvm/jvm/` that was compared is identical to the tag.
-
-The build for the app (`build/build-xcframework.sh`, `scripts/build-j2me-runtime-ios.sh` in `taho-game`) uses the jar this
-script builds into `build/out/Runtime/`. The jars in `Resources/jars/` remain only for JarBox's own Xcode project.
+- **Java classes** (`minijvm_rt.jar`: `java.*`, `javax.microedition.io`, `org.mini.*`): built from that commit's `minijvm/java` by
+  `build/build-runtime-jar.sh` (JDK 21, `javac --release 8`), which also puts upstream's `MIT_LICENSE`, `LICENSE` and
+  `CLASSPATH_EXCEPTION` into the jar's `META-INF` next to its `NOTICE`. Licence: MIT for code written for miniJVM,
+  GPL-2.0-only WITH Classpath-exception-2.0 for the OpenJDK-derived files, per each file's header.
+- **C sources** (`J2MEEmulator/minijvm/jvm`, `utils`): `minijvm/c/jvm` and `minijvm/c/utils` of the same commit (without `os_win.c`,
+  `dirent_win.h`, `sljit`, `main.c`; mimalloc is compiled as one unit, `utils/mimalloc/src/static.c`), plus these local patches
+  (spec 051):
+  - `interpreter.c`: `check_gc_pause` also runs on a self jump and honours `is_stop` (a loop without a call can be ended);
+  - `class.c`: no `<clinit>` on a thread being stopped;
+  - `jvm.c`: `jvm_destroy_ex` (bounded wait, returns the zombie count, leaks the JVM when any), `print_exception` only while running;
+  - `jvm_util.c`: `thread_stop_all` also sets `is_interrupt`; `thread_zombie_all`;
+  - `garbage.c`: `g_native_extra_heap` counts in `gc_sum_heap`.
+- The app's iOS interpreter runs without a JIT (`JIT_ENABLE` is 0).

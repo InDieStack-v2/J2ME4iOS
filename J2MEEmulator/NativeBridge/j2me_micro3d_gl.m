@@ -294,7 +294,7 @@ static s32 n_glGetShaderiv(Runtime *runtime, JClass *clazz) {
     GLint val = 0;
     glGetShaderiv(shader, pname, &val);
     if (arr) {
-        s32 *data = (s32 *)arr->arr_body;
+        s32 *data = (s32 *)jarray_body(arr);
         data[offset] = val;
     }
     return RUNTIME_STATUS_NORMAL;
@@ -358,7 +358,7 @@ static s32 n_glGetProgramiv(Runtime *runtime, JClass *clazz) {
     GLint val = 0;
     glGetProgramiv(prog, pname, &val);
     if (arr) {
-        s32 *data = (s32 *)arr->arr_body;
+        s32 *data = (s32 *)jarray_body(arr);
         data[offset] = val;
     }
     return RUNTIME_STATUS_NORMAL;
@@ -509,7 +509,7 @@ static s32 n_glUniformMatrix4fv(Runtime *runtime, JClass *clazz) {
     s32 transpose  = ENV->localvar_getInt(runtime->localvar, 2);
     Instance *arr  = (Instance *)ENV->localvar_getRefer(runtime->localvar, 3);
     s32 offset     = ENV->localvar_getInt(runtime->localvar, 4);
-    float *data = arr ? (float *)arr->arr_body : NULL;
+    float *data = arr ? (float *)jarray_body(arr) : NULL;
     if (data) glUniformMatrix4fv(loc, cnt, transpose ? GL_TRUE : GL_FALSE, data + offset);
     return RUNTIME_STATUS_NORMAL;
 }
@@ -522,7 +522,7 @@ static s32 n_glGenTextures(Runtime *runtime, JClass *clazz) {
     GLsizei n     = ENV->localvar_getInt(runtime->localvar, 0);
     Instance *arr = (Instance *)ENV->localvar_getRefer(runtime->localvar, 1);
     s32 offset    = ENV->localvar_getInt(runtime->localvar, 2);
-    GLuint *ids   = (GLuint *)(arr ? (s32 *)arr->arr_body + offset : NULL);
+    GLuint *ids   = (GLuint *)(arr ? (s32 *)jarray_body(arr) + offset : NULL);
     if (ids) glGenTextures(n, ids);
     return RUNTIME_STATUS_NORMAL;
 }
@@ -531,7 +531,7 @@ static s32 n_glDeleteTextures(Runtime *runtime, JClass *clazz) {
     GLsizei n     = ENV->localvar_getInt(runtime->localvar, 0);
     Instance *arr = (Instance *)ENV->localvar_getRefer(runtime->localvar, 1);
     s32 offset    = ENV->localvar_getInt(runtime->localvar, 2);
-    GLuint *ids   = (GLuint *)(arr ? (s32 *)arr->arr_body + offset : NULL);
+    GLuint *ids   = (GLuint *)(arr ? (s32 *)jarray_body(arr) + offset : NULL);
     if (ids) glDeleteTextures(n, ids);
     return RUNTIME_STATUS_NORMAL;
 }
@@ -584,7 +584,7 @@ static s32 n_glGenBuffers(Runtime *runtime, JClass *clazz) {
     GLsizei n     = ENV->localvar_getInt(runtime->localvar, 0);
     Instance *arr = (Instance *)ENV->localvar_getRefer(runtime->localvar, 1);
     s32 offset    = ENV->localvar_getInt(runtime->localvar, 2);
-    GLuint *ids   = (GLuint *)(arr ? (s32 *)arr->arr_body + offset : NULL);
+    GLuint *ids   = (GLuint *)(arr ? (s32 *)jarray_body(arr) + offset : NULL);
     if (ids) glGenBuffers(n, ids);
     return RUNTIME_STATUS_NORMAL;
 }
@@ -593,7 +593,7 @@ static s32 n_glDeleteBuffers(Runtime *runtime, JClass *clazz) {
     GLsizei n     = ENV->localvar_getInt(runtime->localvar, 0);
     Instance *arr = (Instance *)ENV->localvar_getRefer(runtime->localvar, 1);
     s32 offset    = ENV->localvar_getInt(runtime->localvar, 2);
-    GLuint *ids   = (GLuint *)(arr ? (s32 *)arr->arr_body + offset : NULL);
+    GLuint *ids   = (GLuint *)(arr ? (s32 *)jarray_body(arr) + offset : NULL);
     if (ids) glDeleteBuffers(n, ids);
     return RUNTIME_STATUS_NORMAL;
 }
@@ -791,8 +791,8 @@ static s32 n_fillBuffer(Runtime *runtime, JClass *clazz) {
 
     float *bufPtr = (float *)(intptr_t)bufAddr;
     float *vertPtr = (float *)(intptr_t)vertAddr;
-    s32 *idxPtr = (s32 *)idxInst->arr_body;
-    s32 idxLen = idxInst->arr_length;
+    s32 *idxPtr = (s32 *)jarray_body(idxInst);
+    s32 idxLen = jarray_length(idxInst);
 
     // Bounds check: bufPtr needs idxLen*3 floats, vertPtr accessed at idx*3+2
     if (idxLen * 3 > bufLen) {
@@ -837,8 +837,8 @@ static s32 n_transform(Runtime *runtime, JClass *clazz) {
     MC3DVec *dstVert = (MC3DVec *)(intptr_t)dstVertAddr;
     MC3DVec *srcNorm = srcNormAddr ? (MC3DVec *)(intptr_t)srcNormAddr : NULL;
     MC3DVec *dstNorm = dstNormAddr ? (MC3DVec *)(intptr_t)dstNormAddr : NULL;
-    float *actions = actionsInst ? (float *)actionsInst->arr_body : NULL;
-    s32 actionsLen = actionsInst ? actionsInst->arr_length / 12 : 0;
+    float *actions = actionsInst ? (float *)jarray_body(actionsInst) : NULL;
+    s32 actionsLen = actionsInst ? jarray_length(actionsInst) / 12 : 0;
 
     // Bone data in ByteBuffer: 12 floats (matrix) + 2 ints (parent, length) = 14 words = 56 bytes per bone
     // Read bones manually to avoid struct padding issues

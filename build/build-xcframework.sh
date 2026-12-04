@@ -24,10 +24,11 @@ rm -rf "$WORK" "$OUT/J2meRuntime.xcframework" && mkdir -p "$WORK" "$OUT/Runtime"
 # against separate compilation, so they are told apart by it).
 find "$SRC/minijvm" "$SRC/NativeBridge" \( -name '*.c' -o -name '*.m' \) | sort | while read -r f; do
   case "$f" in */m3g/src/m3g_loader.c) continue ;; esac  # included by m3g_core.c, without a guard
+  case "$f" in */utils/mimalloc/src/*) [ "$(basename "$f")" = static.c ] || continue ;; esac  # mimalloc is one translation unit: static.c includes the rest
   grep -q "do not compile separately" "$f" || echo "$f"
 done > "$WORK/sources.txt"
 
-INCLUDES="-I$SRC/minijvm/jvm -I$SRC/minijvm/utils -I$SRC/minijvm/utils/https -I$SRC/minijvm/utils/https/mbedtls/include -I$SRC -I$SRC/NativeBridge -I$SRC/NativeBridge/m3g/inc -I$SRC/NativeBridge/m3g"
+INCLUDES="-I$SRC/minijvm/jvm -I$SRC/minijvm/utils -I$SRC/minijvm/utils/https -I$SRC/minijvm/utils/https/mbedtls/include -I$SRC/minijvm/utils/mimalloc/include -I$SRC -I$SRC/NativeBridge -I$SRC/NativeBridge/m3g/inc -I$SRC/NativeBridge/m3g"
 # -fmodules as in the Xcode project (CLANG_ENABLE_MODULES): m3g's own `Rect` would otherwise clash with MacTypes.h
 COMMON="-fmodules -fmodules-cache-path=$WORK/modcache -O3 -DNDEBUG -g -w -fno-common -DM3G_TARGET_GENERIC -DGLES_SILENCE_DEPRECATION -DTAHO_TEST_HOOKS=$HOOKS \
  -Wno-implicit-function-declaration -Wno-pointer-to-int-cast -Wno-int-to-void-pointer-cast -Wno-incompatible-pointer-types -Wno-int-conversion"

@@ -5,10 +5,14 @@
 #include "jvm.h"
 #include "garbage.h"
 #include "jvm_util.h"
+#include "heapdump_hprof.h"
 
 
 #ifdef __cplusplus
 extern "C" {
+
+
+
 #endif
 
 static c8 *JDWP_CLASS_REFERENCE = "org/mini/reflect/ReflectClass";
@@ -45,7 +49,7 @@ s32 org_mini_vm_RefNative_obj2id(Runtime *runtime, JClass *clazz) {
 s32 org_mini_vm_RefNative_id2obj(Runtime *runtime, JClass *clazz) {
     Long2Double l2d;
     l2d.l = localvar_getLong(runtime->localvar, 0);
-    __refer r = (__refer) (intptr_t) l2d.l;//这里不能直接转化，可能在外部发生了数据精度丢失，只能从低位强转
+    __refer r = (__refer) (intptr_t) l2d.l; //这里不能直接转化，可能在外部发生了数据精度丢失，只能从低位强转
     push_ref(runtime->stack, r);
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -55,7 +59,6 @@ s32 org_mini_vm_RefNative_id2obj(Runtime *runtime, JClass *clazz) {
 }
 
 s32 org_mini_vm_RefNative_getClasses(Runtime *runtime, JClass *clazz) {
-
     Utf8String *ustr = utf8_create_c(STR_CLASS_JAVA_LANG_CLASS);
     Instance *jarr = NULL;
 
@@ -70,6 +73,10 @@ s32 org_mini_vm_RefNative_getClasses(Runtime *runtime, JClass *clazz) {
         spin_unlock(&jvm->lock_cloader);
         jarr = jarray_create_by_type_name(runtime, count, ustr, NULL);
         utf8_destroy(ustr);
+        if (!jarr) {
+            vm_share_unlock(jvm);
+            return exception_throw_out_of_memory(runtime);
+        }
         for (i = 0; i < jvm->classloaders->length; i++) {
             PeerClassLoader *pcl = arraylist_get_value_unsafe(jvm->classloaders, i);
             HashtableIterator hti;
@@ -82,7 +89,7 @@ s32 org_mini_vm_RefNative_getClasses(Runtime *runtime, JClass *clazz) {
         }
     }
     vm_share_unlock(jvm);
-    push_ref(runtime->stack, jarr);//Put it into the stack first, then associate it with the collector to prevent multithreaded recycling
+    push_ref(runtime->stack, jarr); //Put it into the stack first, then associate it with the collector to prevent multithreaded recycling
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
     jvm_printf("org_mini_vm_RefNative_getClasses\n");
@@ -114,12 +121,12 @@ s32 org_mini_vm_RefNative_newWithoutInit(Runtime *runtime, JClass *clazz) {
     JClass *cl = insOfJavaLangClass_get_classHandle(runtime, (Instance *) localvar_getRefer(runtime->localvar, 0));
     Instance *ins = NULL;
     s32 ret = 0;
-    if (cl && !cl->mb.arr_type_index) {//class exists and not array class
+    if (cl && !cl->mb.arr_type_index) {
+        //class exists and not array class
         ins = instance_create(runtime, cl);
     }
     if (ins) {
         push_ref(stack, (__refer) ins);
-
     } else {
         Instance *exception = exception_create(JVM_EXCEPTION_INSTANTIATION, runtime);
         push_ref(stack, (__refer) exception);
@@ -186,8 +193,8 @@ s32 org_mini_vm_RefNative_getLocalVal(Runtime *runtime, JClass *clazz) {
                 break;
             case '8':
                 l2d.l = localvar_getLong(runtime->localvar, slot);
-//                l2d.i2l.i1 = localvar_getInt(r->localvar, slot);
-//                l2d.i2l.i0 = localvar_getInt(r->localvar, slot + 1);
+                //                l2d.i2l.i1 = localvar_getInt(r->localvar, slot);
+                //                l2d.i2l.i0 = localvar_getInt(r->localvar, slot + 1);
                 break;
             case '4':
             case '2':
@@ -214,6 +221,7 @@ s32 org_mini_reflect_ReflectField_getFieldVal(Runtime *runtime, JClass *clazz) {
 
     c8 *fptr;
     if (fi->access_flags & ACC_STATIC) {
+        class_clinit(fi->_this_class, runtime);
         fptr = getStaticFieldPtr(fi);
     } else {
         fptr = getInstanceFieldPtr(ins, fi);
@@ -258,6 +266,7 @@ s32 org_mini_reflect_ReflectField_setFieldVal(Runtime *runtime, JClass *clazz) {
 
     c8 *fptr;
     if (fi->access_flags & ACC_STATIC) {
+        class_clinit(fi->_this_class, runtime);
         fptr = getStaticFieldPtr(fi);
     } else {
         fptr = getInstanceFieldPtr(ins, fi);
@@ -288,13 +297,27 @@ s32 org_mini_reflect_ReflectArray_newArray(Runtime *runtime, JClass *clazz) {
     s32 pos = 0;
     JClass *cl = insOfJavaLangClass_get_classHandle(runtime, (Instance *) localvar_getRefer(runtime->localvar, pos++));
     s32 count = localvar_getInt(runtime->localvar, pos++);
-    if (cl->mb.clazz->is_primitive) {
+    if (!cl) {
+        push_ref(runtime->stack, exception_create(JVM_EXCEPTION_NULLPOINTER, runtime));
+        return RUNTIME_STATUS_EXCEPTION;
+    }
+    if (cl->is_primitive && getDataTypeTagByName(cl->name) == 'V') {
+        push_ref(runtime->stack, exception_create(JVM_EXCEPTION_ILLEGALARGUMENT, runtime));
+        return RUNTIME_STATUS_EXCEPTION;
+    }
+    if (count < 0) {
+        push_ref(runtime->stack, exception_create(JVM_EXCEPTION_NEGATIVEARRAYSIZE, runtime));
+        return RUNTIME_STATUS_EXCEPTION;
+    }
+    if (cl->is_primitive) {
         u8 t = getDataTypeTagByName(cl->name);
         s32 typeIndex = getDataTypeIndex(t);
         Instance *arr = jarray_create_by_type_index(runtime, count, typeIndex);
+        if (!arr) return exception_throw_out_of_memory(runtime);
         push_ref(runtime->stack, arr);
     } else {
         Instance *arr = jarray_create_by_type_name(runtime, count, cl->name, cl->jloader);
+        if (!arr) return exception_throw_out_of_memory(runtime);
         push_ref(runtime->stack, arr);
     }
 
@@ -308,6 +331,41 @@ s32 org_mini_reflect_ReflectArray_multiNewArray(Runtime *runtime, JClass *clazz)
     s32 pos = 0;
     JClass *cl = insOfJavaLangClass_get_classHandle(runtime, (Instance *) localvar_getRefer(runtime->localvar, pos++));
     Instance *dimarr = localvar_getRefer(runtime->localvar, pos++);
+    if (!cl || !dimarr) {
+        push_ref(runtime->stack, exception_create(JVM_EXCEPTION_NULLPOINTER, runtime));
+        return RUNTIME_STATUS_EXCEPTION;
+    }
+    if (jarray_length(dimarr) <= 0 || jarray_length(dimarr) > 255) {
+        push_ref(runtime->stack, exception_create(JVM_EXCEPTION_ILLEGALARGUMENT, runtime));
+        return RUNTIME_STATUS_EXCEPTION;
+    }
+
+    if (cl->is_primitive && getDataTypeTagByName(cl->name) == 'V') {
+        push_ref(runtime->stack, exception_create(JVM_EXCEPTION_ILLEGALARGUMENT, runtime));
+        return RUNTIME_STATUS_EXCEPTION;
+    }
+
+    s32 component_dimensions = 0;
+    while (cl->name && component_dimensions < cl->name->length
+           && utf8_char_at(cl->name, component_dimensions) == '[') {
+        component_dimensions++;
+    }
+    if (component_dimensions + jarray_length(dimarr) > 255) {
+        push_ref(runtime->stack, exception_create(JVM_EXCEPTION_ILLEGALARGUMENT, runtime));
+        return RUNTIME_STATUS_EXCEPTION;
+    }
+
+    s32 dimensions[255];
+    s32 i;
+    for (i = 0; i < jarray_length(dimarr); i++) {
+        s32 dimension = ((s32 *) jarray_body(dimarr))[i];
+        if (dimension < 0) {
+            push_ref(runtime->stack, exception_create(JVM_EXCEPTION_NEGATIVEARRAYSIZE, runtime));
+            return RUNTIME_STATUS_EXCEPTION;
+        }
+        dimensions[jarray_length(dimarr) - 1 - i] = dimension;
+    }
+
     Utf8String *desc = utf8_create();
     if (cl->is_primitive) {
         utf8_insert(desc, 0, getDataTypeTagByName(cl->name));
@@ -318,13 +376,13 @@ s32 org_mini_reflect_ReflectArray_multiNewArray(Runtime *runtime, JClass *clazz)
         utf8_append(desc, cl->name);
         utf8_append_c(desc, ";");
     }
-    s32 i;
-    for (i = 0; i < dimarr->arr_length; i++) {
+    for (i = 0; i < jarray_length(dimarr); i++) {
         utf8_insert(desc, 0, '[');
     }
 
-    Instance *arr = jarray_multi_create(runtime, (s32 *) dimarr->arr_body, dimarr->arr_length, desc, 0);
+    Instance *arr = jarray_multi_create(runtime, dimensions, jarray_length(dimarr), desc, 0);
     utf8_destroy(desc);
+    if (!arr) return exception_throw_out_of_memory(runtime);
     push_ref(runtime->stack, arr);
 #if _JVM_DEBUG_LOG_LEVEL > 5
     jvm_printf("org_mini_reflect_ReflectArray_multiNewArray\n");
@@ -345,29 +403,31 @@ void _list_iter_getthread(ArrayListValue value, void *para) {
         struct _ListGetThreadPara *p = para;
         p->val = (intptr_t) r->thrd_info->jthread;
         jarray_set_field(p->jarr, p->i, p->val);
+		p->i++;
     }
 }
 
 s32 org_mini_vm_RefNative_getThreads(Runtime *runtime, JClass *clazz) {
-//    garbage_thread_lock();
+    //    garbage_thread_lock();
     Utf8String *ustr = utf8_create_c(STR_CLASS_JAVA_LANG_THREAD);
     Instance *jarr = jarray_create_by_type_name(runtime, runtime->jvm->thread_list->length, ustr, NULL);
     utf8_destroy(ustr);
+    if (!jarr) return exception_throw_out_of_memory(runtime);
 
     struct _ListGetThreadPara para;
     para.i = 0;
     para.jarr = jarr;
     arraylist_iter_safe(runtime->jvm->thread_list, _list_iter_getthread, &para);
-//    s32 i = 0;
-//    for (i = 0; i < thread_list->length; i++) {
-//        Runtime *r = threadlist_get(i);
-//        if(r) {
-//            l2d.r = r->threadInfo->jthread;
-//            jarray_set_field(jarr, i, &l2d);
-//        }
-//    }
-    push_ref(runtime->stack, jarr);//Put it into the stack first, then associate it with the collector to prevent multi-threaded recycling
-//    garbage_thread_unlock();
+    //    s32 i = 0;
+    //    for (i = 0; i < thread_list->length; i++) {
+    //        Runtime *r = threadlist_get(i);
+    //        if(r) {
+    //            l2d.r = r->threadInfo->jthread;
+    //            jarray_set_field(jarr, i, &l2d);
+    //        }
+    //    }
+    push_ref(runtime->stack, jarr); //Put it into the stack first, then associate it with the collector to prevent multi-threaded recycling
+    //    garbage_thread_unlock();
 #if _JVM_DEBUG_LOG_LEVEL > 5
     jvm_printf("org_mini_vm_RefNative_getThreads\n");
 #endif
@@ -447,6 +507,24 @@ s32 org_mini_vm_RefNative_getFrameCount(Runtime *runtime, JClass *clazz) {
     return 0;
 }
 
+s32 org_mini_vm_RefNative_getThreadTarget(Runtime *runtime, JClass *clazz) {
+    RuntimeStack *stack = runtime->stack;
+    Instance *ins_thread = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    if (!ins_thread) {
+        push_ref(stack, NULL);
+        return 0;
+    }
+    FieldInfo *fi = find_fieldInfo_by_name_c("java/lang/Thread", "target",
+                                             "Ljava/lang/Runnable;", NULL, runtime);
+    if (!fi) {
+        push_ref(stack, NULL);
+        return 0;
+    }
+    c8 *ptr = getInstanceFieldPtr(ins_thread, fi);
+    push_ref(stack, ptr ? getFieldRefer(ptr) : NULL);
+    return 0;
+}
+
 s32 org_mini_vm_RefNative_stopThread(Runtime *runtime, JClass *clazz) {
     Instance *thread = (Instance *) localvar_getRefer(runtime->localvar, 0);
     Instance *ins = localvar_getRefer(runtime->localvar, 1);
@@ -454,12 +532,17 @@ s32 org_mini_vm_RefNative_stopThread(Runtime *runtime, JClass *clazz) {
     Runtime *trun = (Runtime *) jthread_get_stackframe_value(runtime->jvm, thread);
     if (trun) {
         trun->thrd_info->is_stop = 1;
+        trun->thrd_info->is_interrupt = 1;
+        /* Wake it now if parked in Object.wait(): is_stop alone is only
+         * observed at method entry / park boundaries, and a thread stuck
+         * on a monitor nobody notifies must not outlive its app. */
+        jthread_wakeup(trun);
         push_int(runtime->stack, 0);
 
         //putin an exception to target thread
-//        JClass *vmstopEx = classes_load_get_with_clinit_c(runtime->clazz->jloader, STR_CLASS_ORG_MINI_VM_VMSTOPEXCEPTION, runtime);
-//        Instance *instance = exception_create(JVM_EXCEPTION_VMSTOP, runtime);
-//        push_ref(trun->stack, instance);
+        //        JClass *vmstopEx = classes_load_get_with_clinit_c(runtime->clazz->jloader, STR_CLASS_ORG_MINI_VM_VMSTOPEXCEPTION, runtime);
+        //        Instance *instance = exception_create(JVM_EXCEPTION_VMSTOP, runtime);
+        //        push_ref(trun->stack, instance);
     } else
         push_int(runtime->stack, 1);
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -506,6 +589,19 @@ s32 org_mini_vm_RefNative_getGarbageStatus(Runtime *runtime, JClass *clazz) {
     return 0;
 }
 
+s32 org_mini_vm_RefNative_dumpHeap(Runtime *runtime, JClass *clazz) {
+    Instance *jpath = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    s32 flags = localvar_getInt(runtime->localvar, 1);
+    Utf8String *path = utf8_create();
+    if (jpath) {
+        jstring_2_utf8(jpath, path, runtime);
+    }
+    s32 ret = hprof_dump_heap(runtime, utf8_cstr(path), flags);
+    utf8_destroy(path);
+    push_int(runtime->stack, ret);
+    return 0;
+}
+
 s32 org_mini_vm_RefNative_defineClass(Runtime *runtime, JClass *clazz) {
     s32 pos = 0;
     Instance *cloader = localvar_getRefer(runtime->localvar, pos++);
@@ -515,7 +611,7 @@ s32 org_mini_vm_RefNative_defineClass(Runtime *runtime, JClass *clazz) {
     s32 len = localvar_getInt(runtime->localvar, pos++);
 
     ByteBuf *bytebuf = bytebuf_create(len);
-    bytebuf_write_batch(bytebuf, bytesarr->arr_body + offset, len);
+    bytebuf_write_batch(bytebuf, jarray_body(bytesarr) + offset, len);
     JClass *cl = class_parse(cloader, bytebuf, runtime);
     bytebuf_destroy(bytebuf);
 
@@ -524,7 +620,7 @@ s32 org_mini_vm_RefNative_defineClass(Runtime *runtime, JClass *clazz) {
     setFieldRefer(getInstanceFieldPtr(clIns, runtime->jvm->shortcut.class_classLoader), cloader);
 
     push_ref(runtime->stack, clIns);
-//    push_ref(runtime->stack, NULL);
+    //    push_ref(runtime->stack, NULL);
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
     jvm_printf("org_mini_vm_RefNative_defineClass %d\n", runtime->jvm->collector->_garbage_thread_status);
@@ -554,7 +650,6 @@ s32 org_mini_vm_RefNative_findLoadedClass0(Runtime *runtime, JClass *clazz) {
 }
 
 s32 org_mini_vm_RefNative_findResource0(Runtime *runtime, JClass *clazz) {
-
     push_ref(runtime->stack, NULL);
 
     return 0;
@@ -613,6 +708,269 @@ s32 org_mini_vm_RefNative_getCallerClass(Runtime *runtime, JClass *clazz) {
     return 0;
 }
 
+s32 org_mini_vm_RefNative_resetProfile(Runtime *runtime, JClass *clazz) {
+#if _JVM_DEBUG_METHOD_PROFILE
+    profile_method_reset(runtime->jvm);
+#endif
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_resetProfile\n");
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_getProfileAll(Runtime *runtime, JClass *clazz) {
+    Utf8String *result = utf8_create_c("");
+
+#if _JVM_DEBUG_METHOD_PROFILE
+    ArrayList *all = arraylist_create(1024);
+    profile_method_get_all(runtime->jvm, all);
+
+    s32 i;
+    for (i = 0; i < 100 && i < all->length; i++) {
+        MethodInfo *m = (MethodInfo *) arraylist_get_value(all, i);
+        Utf8String *line = utf8_create();
+        utf8_append_s64(line, m->profile_count, 10);
+        utf8_append_c(line, "|");
+        utf8_append_s64(line, m->profile_total_time / 1000000, 10);
+        utf8_append_c(line, "|");
+        utf8_append_s64(line, m->profile_max_time / 1000000, 10);
+        utf8_append_c(line, "|");
+        utf8_append_s64(line, (m->profile_count > 0) ? (m->profile_total_time / 1000000 / m->profile_count) : 0, 10);
+        utf8_append_c(line, "|");
+        utf8_append_s64(line, profile_slow_call_get_method_id(runtime->jvm, m), 10);
+        utf8_append_c(line, "|");
+        utf8_append(line, m->_this_class->name);
+        utf8_append_c(line, ".");
+        utf8_append(line, m->name);
+        utf8_append(line, m->descriptor);
+        utf8_append_c(line, "\n");
+
+        utf8_append(result, line);
+        utf8_destroy(line);
+    }
+
+    arraylist_destroy(all);
+#endif
+
+    Instance *jstr = jstring_create(result, runtime);
+    push_ref(runtime->stack, jstr);
+    utf8_destroy(result);
+
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_getProfileAll\n");
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_watchSlowCallMethod(Runtime *runtime, JClass *clazz) {
+    s32 pos = 0;
+    u32 method_id = (u32) localvar_getInt(runtime->localvar, pos++);
+    s64 threshold_ns = localvar_getLong(runtime->localvar, pos);
+
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    MethodInfo *method = profile_slow_call_get_method_by_id(runtime->jvm, method_id);
+
+    if (is_valid_method_info(runtime->jvm, method)) {
+        profile_slow_call_watch_method(runtime->jvm, method, threshold_ns);
+    }
+#endif
+
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_watchSlowCallMethod\n");
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_unwatchSlowCallMethod(Runtime *runtime, JClass *clazz) {
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    s32 pos = 0;
+    u32 method_id = (u32) localvar_getInt(runtime->localvar, pos++);
+    MethodInfo *method = profile_slow_call_get_method_by_id(runtime->jvm, method_id);
+
+    if (is_valid_method_info(runtime->jvm, method)) {
+        profile_slow_call_unwatch_method(runtime->jvm, method);
+    }
+#endif
+
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_unwatchSlowCallMethod\n");
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_clearSlowCallWatch(Runtime *runtime, JClass *clazz) {
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    profile_slow_call_clear_watch(runtime->jvm);
+#endif
+
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_clearSlowCallWatch\n");
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_clearSlowCallCache(Runtime *runtime, JClass *clazz) {
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    profile_slow_call_clear_cache(runtime->jvm);
+#endif
+
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_clearSlowCallCache\n");
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_getSlowCallSnapshotList(Runtime *runtime, JClass *clazz) {
+    ArrayList *cache = NULL;
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    cache = runtime->jvm->slow_call_profile.stack_cache;
+
+    if (!cache) {
+        push_ref(runtime->stack, NULL);
+        return 0;
+    }
+
+    Utf8String *type_str = utf8_create_c(STR_INS_JAVA_LANG_STRING);
+    Instance *jarr = jarray_create_by_type_name(runtime, cache->length, type_str, NULL);
+    utf8_destroy(type_str);
+    if (!jarr) return exception_throw_out_of_memory(runtime);
+    spin_lock(&runtime->jvm->slow_call_profile.lock);
+    s32 i;
+    for (i = 0; i < cache->length; i++) {
+        SlowCallSnapshot *item = (SlowCallSnapshot *) arraylist_get_value(cache, i);
+        if (item) {
+            Utf8String *line = utf8_create();
+            utf8_append_s64(line, i, 10);
+            utf8_append_c(line, "|");
+            utf8_append_s64(line, item->ts_ms, 10);
+            utf8_append_c(line, "|");
+            utf8_append_s64(line, item->spent_ns, 10);
+            utf8_append_c(line, "|");
+            utf8_append_s64(line, item->root_method_id, 10);
+            utf8_append_c(line, "|");
+            utf8_append_s64(line, item->node_count, 10);
+            Instance *jstr = jstring_create(line, runtime);
+            jarray_set_field(jarr, i, (s64) (intptr_t) jstr);
+            utf8_destroy(line);
+        }
+    }
+    spin_unlock(&runtime->jvm->slow_call_profile.lock);
+#else
+    Utf8String *type_str = utf8_create_c(STR_INS_JAVA_LANG_STRING);
+    Instance *jarr = jarray_create_by_type_name(runtime, 0, type_str, NULL);
+    utf8_destroy(type_str);
+    if (!jarr) return exception_throw_out_of_memory(runtime);
+#endif
+
+    push_ref(runtime->stack, jarr);
+
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_getSlowCallSnapshotList\n");
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_getSlowCallStackSnapshot(Runtime *runtime, JClass *clazz) {
+    s32 idx = localvar_getInt(runtime->localvar, 0);
+    ArrayList *cache = NULL;
+    Instance *jbyte_arr = NULL;
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    cache = runtime->jvm->slow_call_profile.stack_cache;
+    if (!cache || idx < 0 || idx >= cache->length) {
+        push_ref(runtime->stack, NULL);
+        return 0;
+    }
+    spin_lock(&runtime->jvm->slow_call_profile.lock);
+    SlowCallSnapshot *item = (SlowCallSnapshot *) arraylist_get_value(cache, idx);
+    if (item && item->payload && item->payload->wp > 0) {
+        jbyte_arr = jarray_create_by_type_index(runtime, item->payload->wp, DATATYPE_BYTE);
+        if (!jbyte_arr) {
+            spin_unlock(&runtime->jvm->slow_call_profile.lock);
+            return exception_throw_out_of_memory(runtime);
+        }
+        memcpy(jarray_body(jbyte_arr), item->payload->buf, item->payload->wp);
+    }
+    spin_unlock(&runtime->jvm->slow_call_profile.lock);
+#endif
+    push_ref(runtime->stack, jbyte_arr);
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_getMethodByUniId(Runtime *runtime, JClass *clazz) {
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    u32 method_id = (u32) localvar_getInt(runtime->localvar, 0);
+    MethodInfo *m = profile_slow_call_get_method_by_id(runtime->jvm, method_id);
+    if (!m) {
+        push_ref(runtime->stack, NULL);
+        return 0;
+    }
+    Utf8String *line = utf8_create();
+    utf8_append(line, m->_this_class->name);
+    utf8_append_c(line, ".");
+    utf8_append(line, m->name);
+    utf8_append(line, m->descriptor);
+    Instance *jstr = jstring_create(line, runtime);
+    utf8_destroy(line);
+    push_ref(runtime->stack, jstr);
+#else
+    push_ref(runtime->stack, NULL);
+#endif
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_getSlowCallWatchMethods(Runtime *runtime, JClass *clazz) {
+    MiniJVM *jvm = runtime->jvm;
+    if (!jvm || !jvm->classloaders) {
+        push_ref(runtime->stack, NULL);
+        return 0;
+    }
+
+    Utf8String *result = utf8_create_c("");
+#if _JVM_DEBUG_SLOW_CALL_PROFILE
+    s32 i, j;
+
+    for (i = 0; i < jvm->classloaders->length; i++) {
+        PeerClassLoader *pcl = (PeerClassLoader *) arraylist_get_value(jvm->classloaders, i);
+        HashtableIterator hti;
+        hashtable_iterate(pcl->classes, &hti);
+
+        while (hashtable_iter_has_more(&hti)) {
+            JClass *clazz_obj = (JClass *) hashtable_iter_next_value(&hti);
+            if (clazz_obj->status >= CLASS_STATUS_PREPARED) {
+                MethodPool *p = &(clazz_obj->methodPool);
+                for (j = 0; j < p->method_used; j++) {
+                    MethodInfo *m = &(p->method[j]);
+                    if (m->slow_profile_threshold_ns > 0) {
+                        Utf8String *line = utf8_create();
+                        utf8_append_s64(line, profile_slow_call_get_method_id(runtime->jvm, m), 10);
+                        utf8_append_c(line, "|");
+                        utf8_append_s64(line, m->slow_profile_threshold_ns / 1000000, 10);
+                        utf8_append_c(line, "|");
+                        utf8_append(line, clazz_obj->name);
+                        utf8_append_c(line, ".");
+                        utf8_append(line, m->name);
+                        utf8_append(line, m->descriptor);
+                        utf8_append_c(line, "\n");
+
+                        utf8_append(result, line);
+                        utf8_destroy(line);
+                    }
+                }
+            }
+        }
+    }
+#endif
+
+    Instance *jstr = jstring_create(result, runtime);
+    push_ref(runtime->stack, jstr);
+    utf8_destroy(result);
+
+#if _JVM_DEBUG_LOG_LEVEL > 5
+    jvm_printf("org_mini_vm_RefNative_getSlowCallWatchMethods\n");
+#endif
+    return 0;
+}
+
 s32 org_mini_vm_RefNative_addJarToClasspath(Runtime *runtime, JClass *clazz) {
     s32 pos = 0;
     Instance *jstr = localvar_getRefer(runtime->localvar, pos++);
@@ -623,6 +981,139 @@ s32 org_mini_vm_RefNative_addJarToClasspath(Runtime *runtime, JClass *clazz) {
     classloader_add_jar_path(runtime->jvm->boot_classloader, ustr);
     utf8_destroy(ustr);
 
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_stringFromUtf8Bytes(Runtime *runtime, JClass *clazz) {
+    s32 pos = 0;
+    Instance *target = localvar_getRefer(runtime->localvar, pos++);
+    Instance *utf8Bytes = localvar_getRefer(runtime->localvar, pos++);
+    s32 offset = localvar_getInt(runtime->localvar, pos++);
+    s32 length = localvar_getInt(runtime->localvar, pos++);
+
+    if (!target || !utf8Bytes) {
+        return 0;
+    }
+
+    if (offset < 0 || length < 0 || offset + length > jarray_length(utf8Bytes)) {
+        return 0;
+    }
+
+    Instance *arr = jstring_get_value_array(target, runtime);
+    if (length == 0) {
+        if (!arr) {
+            Instance *new_arr = jarray_create_by_type_index(runtime, 0, DATATYPE_JCHAR);
+            if (!new_arr) {
+                return exception_throw_out_of_memory(runtime);
+            }
+            c8 *ptr = jstring_get_value_ptr(target, runtime);
+            setFieldRefer(ptr, (__refer) new_arr);
+        }
+        jstring_set_offset(target, 0, runtime);
+        jstring_set_count(target, 0, runtime);
+        return 0;
+    }
+
+    c8 *bytes = (c8 *) jarray_body(utf8Bytes) + offset;
+    Utf8String *ustr = utf8_create_part_c(bytes, 0, length);
+    if (!ustr) {
+        return 0;
+    }
+
+    /* Two-pass conversion avoids the native UTF-16 staging buffer. */
+    s32 unicode_len = utf8_2_unicode(ustr, NULL, 0);
+    if (unicode_len < 0) {
+        utf8_destroy(ustr);
+        return 0;
+    }
+
+    if (!arr || jarray_length(arr) != unicode_len) {
+        Instance *new_arr = jarray_create_by_type_index(runtime, unicode_len, DATATYPE_JCHAR);
+        if (!new_arr) {
+            utf8_destroy(ustr);
+            return exception_throw_out_of_memory(runtime);
+        }
+        c8 *ptr = jstring_get_value_ptr(target, runtime);
+        setFieldRefer(ptr, (__refer) new_arr);
+        arr = new_arr;
+    }
+    if (utf8_2_unicode(ustr, (u16 *) jarray_body(arr), unicode_len) != unicode_len) {
+        utf8_destroy(ustr);
+        return 0;
+    }
+    jstring_set_offset(target, 0, runtime);
+    jstring_set_count(target, unicode_len, runtime);
+
+    utf8_destroy(ustr);
+
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_stringToUtf8Bytes(Runtime *runtime, JClass *clazz) {
+    s32 pos = 0;
+    Instance *source = localvar_getRefer(runtime->localvar, pos++);
+
+    if (!source) {
+        push_ref(runtime->stack, NULL);
+        return 0;
+    }
+
+    Utf8String *ustr = utf8_create();
+    jstring_2_utf8(source, ustr, runtime);
+
+    s32 len = ustr->length;
+    Instance *jarr = jarray_create_by_type_index(runtime, len, DATATYPE_BYTE);
+
+    if (!jarr) {
+        utf8_destroy(ustr);
+        return exception_throw_out_of_memory(runtime);
+    }
+
+    if (jarray_length(jarr) > 0) {
+        c8 *bytes = (c8 *) jarray_body(jarr);
+        memcpy(bytes, ustr->data, len);
+    }
+
+    utf8_destroy(ustr);
+
+    push_ref(runtime->stack, jarr);
+    return 0;
+}
+
+s32 org_mini_vm_RefNative_toCstyleBytes(Runtime *runtime, JClass *clazz) {
+    s32 pos = 0;
+    Instance *source = localvar_getRefer(runtime->localvar, pos++);
+
+    if (!source) {
+        push_ref(runtime->stack, NULL);
+        return 0;
+    }
+
+    Utf8String *ustr = utf8_create();
+    jstring_2_utf8(source, ustr, runtime);
+
+    s32 need_zero_tail = 1;
+    if (ustr->length > 0 && ((u8 *) ustr->data)[ustr->length - 1] == 0) {
+        need_zero_tail = 0;
+    }
+    s32 len = ustr->length + (need_zero_tail ? 1 : 0);
+    Instance *jarr = jarray_create_by_type_index(runtime, len, DATATYPE_BYTE);
+    if (!jarr) {
+        utf8_destroy(ustr);
+        return exception_throw_out_of_memory(runtime);
+    }
+    if (jarray_length(jarr) > 0) {
+        c8 *bytes = (c8 *) jarray_body(jarr);
+        if (ustr->length > 0) {
+            memcpy(bytes, ustr->data, ustr->length);
+        }
+        if (need_zero_tail) {
+            bytes[len - 1] = 0;
+        }
+    }
+
+    utf8_destroy(ustr);
+    push_ref(runtime->stack, jarr);
     return 0;
 }
 
@@ -757,8 +1248,7 @@ s32 org_mini_reflect_ReflectClass_mapClass(Runtime *runtime, JClass *clazz) {
         ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_REFERENCE, "status", "I", runtime);
         //VERIFIED = 1;PREPARED = 2;INITIALIZED = 4;ERROR = 8;
         if (ptr)
-            setFieldInt(ptr, target->status >= CLASS_STATUS_CLINITED ?
-                             7 : (target->status >= CLASS_STATUS_PREPARED ? 3 : 1));
+            setFieldInt(ptr, target->status >= CLASS_STATUS_CLINITED ? 7 : (target->status >= CLASS_STATUS_PREPARED ? 3 : 1));
         //
         ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_REFERENCE, "source", STR_INS_JAVA_LANG_STRING, runtime);
         if (ptr) {
@@ -786,6 +1276,7 @@ s32 org_mini_reflect_ReflectClass_mapClass(Runtime *runtime, JClass *clazz) {
             ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_REFERENCE, "fieldIds", "[J", runtime);
             if (ptr) {
                 Instance *jarr = jarray_create_by_type_index(runtime, target->fieldPool.field_used, DATATYPE_LONG);
+                if (!jarr) return exception_throw_out_of_memory(runtime);
                 setFieldRefer(ptr, jarr);
                 for (i = 0; i < target->fieldPool.field_used; i++) {
                     s64 val = (u64) (intptr_t) &target->fieldPool.field[i];
@@ -798,6 +1289,7 @@ s32 org_mini_reflect_ReflectClass_mapClass(Runtime *runtime, JClass *clazz) {
             ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_REFERENCE, "methodIds", "[J", runtime);
             if (ptr) {
                 Instance *jarr = jarray_create_by_type_index(runtime, target->methodPool.method_used, DATATYPE_LONG);
+                if (!jarr) return exception_throw_out_of_memory(runtime);
                 setFieldRefer(ptr, jarr);
                 for (i = 0; i < target->methodPool.method_used; i++) {
                     s64 val = (u64) (intptr_t) &target->methodPool.method[i];
@@ -810,6 +1302,7 @@ s32 org_mini_reflect_ReflectClass_mapClass(Runtime *runtime, JClass *clazz) {
             ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_REFERENCE, "interfaces", "[J", runtime);
             if (ptr) {
                 Instance *jarr = jarray_create_by_type_index(runtime, target->interfacePool.clasz_used, DATATYPE_LONG);
+                if (!jarr) return exception_throw_out_of_memory(runtime);
                 setFieldRefer(ptr, jarr);
                 for (i = 0; i < target->interfacePool.clasz_used; i++) {
                     JClass *cl = classes_load_get_with_clinit(ins->mb.clazz->jloader, target->interfacePool.clasz[i].name, runtime);
@@ -876,7 +1369,7 @@ s32 org_mini_reflect_ReflectField_mapField(Runtime *runtime, JClass *clazz) {
 Instance *localVarTable2java(JClass *clazz, LocalVarTable *lvt, Runtime *runtime) {
     JClass *cl = classes_load_get_with_clinit_c(NULL, JDWP_CLASS_LOCALVARTABLE, runtime);
     Instance *ins = instance_create(runtime, cl);
-    instance_hold_to_thread(ins, runtime);// hold by manual
+    if (!ins || instance_hold_to_thread(ins, runtime) != 0) return NULL; // hold by manual
     instance_init(ins, runtime);
 
     if (ins && lvt) {
@@ -900,7 +1393,7 @@ Instance *localVarTable2java(JClass *clazz, LocalVarTable *lvt, Runtime *runtime
         ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_LOCALVARTABLE, "length", "I", runtime);
         if (ptr)setFieldInt(ptr, lvt->length);
     }
-    instance_release_from_thread(ins, runtime);//release by manual
+    instance_release_from_thread(ins, runtime); //release by manual
     return ins;
 }
 
@@ -957,8 +1450,9 @@ s32 org_mini_reflect_ReflectMethod_mapMethod(Runtime *runtime, JClass *clazz) {
                 ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_METHOD, "lineNum", "[S", runtime);
                 if (ptr) {
                     Instance *jarr = jarray_create_by_type_index(runtime, ca->line_number_table_length * 2, DATATYPE_SHORT);
+                    if (!jarr) return exception_throw_out_of_memory(runtime);
                     setFieldRefer(ptr, jarr);
-                    memcpy(jarr->arr_body, ca->line_number_table,
+                    memcpy(jarray_body(jarr), ca->line_number_table,
                            ca->line_number_table_length * 4);
                 }
             }
@@ -970,13 +1464,13 @@ s32 org_mini_reflect_ReflectMethod_mapMethod(Runtime *runtime, JClass *clazz) {
                     Utf8String *ustr = utf8_create_c(table_type);
                     utf8_substring(ustr, 1, ustr->length);
                     Instance *jarr = jarray_create_by_type_name(runtime, ca->local_var_table_length, ustr, NULL);
-                    setFieldRefer(ptr, jarr);
                     utf8_destroy(ustr);
+                    if (!jarr) return exception_throw_out_of_memory(runtime);
+                    setFieldRefer(ptr, jarr);
                     for (i = 0; i < ca->local_var_table_length; i++) {
                         LocalVarTable *lvt = &ca->local_var_table[i];
                         s64 val = (intptr_t) localVarTable2java(methodInfo->_this_class, lvt, runtime);
                         jarray_set_field(jarr, i, val);
-
                     }
                 }
             }
@@ -990,7 +1484,6 @@ s32 org_mini_reflect_ReflectMethod_mapMethod(Runtime *runtime, JClass *clazz) {
             setFieldRefer(ptr, annotations);
             utf8_destroy(annotationStr);
         }
-
     }
     return 0;
 }
@@ -1005,15 +1498,44 @@ s32 org_mini_reflect_ReflectMethod_invokeMethod(Runtime *runtime, JClass *clazz)
     Instance *argsArr = (Instance *) localvar_getRefer(runtime->localvar, pos++);
     s32 ret = 0;
     if (methodInfo) {
+        /* Reflection invokes ordinary instance methods virtually; private methods and constructors are exact. */
+        if (!methodInfo->is_static && !(methodInfo->access_flags & ACC_PRIVATE)
+            && utf8_char_at(methodInfo->name, 0) != '<') {
+            ConstantMethodRef reference = {0};
+            Runtime linker = *runtime;
+            MethodInfo *target = NULL;
+            linker.clazz = methodInfo->_this_class;
+            reference.methodInfo = methodInfo;
+            reference.clsName = methodInfo->_this_class->name;
+            reference.name = methodInfo->name;
+            reference.descriptor = methodInfo->descriptor;
+            u8 opcode = (methodInfo->_this_class->cff.access_flags & ACC_INTERFACE) ? op_invokeinterface : op_invokevirtual;
+            s32 error = select_dispatch_target(&linker, &reference, ins, opcode, &target);
+            if (error) { exception_throw(error, runtime, "reflection method dispatch"); return RUNTIME_STATUS_EXCEPTION; }
+            methodInfo = target;
+        }
+        s32 i;
+        s32 argsLen = argsArr ? jarray_length(argsArr) : 0;
+        //validate before anything is pushed: null cannot be unboxed into a primitive parameter
+        for (i = 0; i < argsLen; i++) {
+            utf8_char tag = utf8_char_at(methodInfo->paraType, i);
+            if (tag == '4' || tag == '8') {
+                Instance *p = (__refer) (intptr_t) jarray_get_field(argsArr, i);
+                if (p == NULL) {
+                    exception_throw(JVM_EXCEPTION_ILLEGALARGUMENT, runtime,
+                                    "argument type mismatch: null for primitive parameter");
+                    return RUNTIME_STATUS_EXCEPTION;
+                }
+            }
+        }
         if (!(methodInfo->is_static)) {
             push_ref(runtime->stack, ins);
         }
-        s32 i;
-        for (i = 0; i < argsArr->arr_length; i++) {
+        for (i = 0; i < argsLen; i++) {
             Instance *p = (__refer) (intptr_t) jarray_get_field(argsArr, i);
             switch (utf8_char_at(methodInfo->paraType, i)) {
                 case '4': {
-                    s32 val;
+                    s32 val = 0;
                     if (p->mb.clazz == shortcut->booleanclass) {
                         c8 *ptr = getInstanceFieldPtr(p, shortcut->boolean_value);
                         val = getFieldByte(ptr);
@@ -1037,7 +1559,7 @@ s32 org_mini_reflect_ReflectMethod_invokeMethod(Runtime *runtime, JClass *clazz)
                     break;
                 }
                 case '8': {
-                    s64 val;
+                    s64 val = 0;
                     if (p->mb.clazz == shortcut->longclass) {
                         c8 *ptr = getInstanceFieldPtr(p, shortcut->long_value);
                         val = getFieldLong(ptr);
@@ -1059,47 +1581,46 @@ s32 org_mini_reflect_ReflectMethod_invokeMethod(Runtime *runtime, JClass *clazz)
             utf8_char ch = utf8_char_at(methodInfo->returnType, 0);
             switch (ch) {
                 case 'I': {
-                    execute_method(shortcut->int_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->int_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'J': {
-                    execute_method(shortcut->long_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->long_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'B': {
-                    execute_method(shortcut->byte_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->byte_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'S': {
-                    execute_method(shortcut->short_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->short_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'C': {
-                    execute_method(shortcut->character_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->character_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'F': {
-                    execute_method(shortcut->float_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->float_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'D': {
-                    execute_method(shortcut->double_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->double_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'Z': {
-                    execute_method(shortcut->boolean_valueOf, runtime);//boxing double to Double
+                    execute_method(shortcut->boolean_valueOf, runtime); //boxing double to Double
                     break;
                 }
                 case 'V': {
                     push_ref(runtime->stack, NULL);
                     break;
                 }
-                default: {// L   [
+                default: {
+                    // L   [
                     //do nothing
                 }
             }
-        } else {
-            print_exception(runtime);
         }
     } else
         push_ref(runtime->stack, NULL);
@@ -1133,7 +1654,8 @@ s32 org_mini_reflect_StackFrame_mapRuntime(Runtime *runtime, JClass *clazz) {
         ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_RUNTIME, "methodId", "J", runtime);
         if (ptr)setFieldLong(ptr, (u64) (intptr_t) target->method);
         //
-        if (target->method && !(target->method->is_static)) {//top runtime method is null
+        if (target->method && !(target->method->is_static)) {
+            //top runtime method is null
             ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_RUNTIME, "localThis", "J", runtime);
             if (ptr)setFieldLong(ptr, (s64) (intptr_t) localvar_getRefer(target->localvar, 0));
         }
@@ -1172,22 +1694,24 @@ s32 org_mini_reflect_ReflectMethod_getExceptionTypes0(Runtime *runtime, JClass *
     pos += 2;
     MethodInfo *m = l2d.r;
     JClass *cl = m->_this_class;
-    
+
     // Check if method has exceptions table
     if (m->exceptions_index_in_attributes == -1 || m->exceptions_index_in_attributes >= m->attributes_count) {
         // No exceptions table, return empty array
         Utf8String *ustr = utf8_create_c(STR_INS_JAVA_LANG_CLASS);
         Instance *jarr = jarray_create_by_type_name(runtime, 0, ustr, cl->jloader);
         utf8_destroy(ustr);
+        if (!jarr) return exception_throw_out_of_memory(runtime);
         push_ref(runtime->stack, jarr);
         return 0;
     }
-    
+
     u16 *info = (u16 *) m->attributes[m->exceptions_index_in_attributes].info;
     s32 len = info[0];
     Utf8String *ustr = utf8_create_c(STR_INS_JAVA_LANG_CLASS);
     Instance *jarr = jarray_create_by_type_name(runtime, len, ustr, cl->jloader);
     utf8_destroy(ustr);
+    if (!jarr) return exception_throw_out_of_memory(runtime);
 
     s32 i;
     for (i = 0; i < len; i++) {
@@ -1213,15 +1737,14 @@ s32 org_mini_reflect_ReflectArray_mapArray(Runtime *runtime, JClass *clazz) {
         c8 *ptr;
         //
         ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_ARRAY, "length", "I", runtime);
-        if (ptr)setFieldInt(ptr, target->arr_length);
+        if (ptr)setFieldInt(ptr, jarray_length(target));
         //
         ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_ARRAY, "body_addr", "J", runtime);
-        if (ptr)setFieldLong(ptr, (u64) (intptr_t) target->arr_body);
+        if (ptr)setFieldLong(ptr, (u64) (intptr_t) jarray_body(target));
         //
         ptr = getFieldPtr_byName_c(ins, JDWP_CLASS_ARRAY, "typeTag", "B", runtime);
         if (ptr)setFieldByte(ptr, (s8) utf8_char_at(target->mb.clazz->name, 1));
         //
-
     }
     return 0;
 }
@@ -1230,7 +1753,7 @@ s32 org_mini_reflect_ReflectArray_getLength(Runtime *runtime, JClass *clazz) {
     s32 pos = 0;
     Instance *jarr = (__refer) (intptr_t) localvar_getRefer(runtime->localvar, pos);
 
-    push_int(runtime->stack, (jarr == NULL || jarr->mb.type != MEM_TYPE_ARR) ? 0 : jarr->arr_length);
+    push_int(runtime->stack, (jarr == NULL || jarr->mb.type != MEM_TYPE_ARR) ? 0 : jarray_length(jarr));
 
     return 0;
 }
@@ -1248,7 +1771,7 @@ s32 org_mini_reflect_ReflectArray_getArrayBodyPtr(Runtime *runtime, JClass *claz
     s32 pos = 0;
     Instance *jarr = (__refer) (intptr_t) localvar_getRefer(runtime->localvar, pos);
 
-    push_long(runtime->stack, (jarr == NULL || jarr->mb.type != MEM_TYPE_ARR) ? 0 : (s64) (intptr_t) jarr->arr_body);
+    push_long(runtime->stack, (jarr == NULL || jarr->mb.type != MEM_TYPE_ARR) ? 0 : (s64) (intptr_t) jarray_body(jarr));
 
     return 0;
 }
@@ -1363,13 +1886,13 @@ s32 org_mini_reflect_DirectMemObj_copyTo0(Runtime *runtime, JClass *clazz) {
 
     s32 ret = 0;
     if (src_off + copy_len > dmo_len
-        || tgt_off + copy_len > tgt->arr_length) {
+        || tgt_off + copy_len > jarray_length(tgt)) {
         Instance *exception = exception_create(JVM_EXCEPTION_ARRAYINDEXOUTOFBOUNDS, runtime);
         push_ref(runtime->stack, (__refer) exception);
         ret = RUNTIME_STATUS_EXCEPTION;
     } else {
         s32 bytes = DATA_TYPE_BYTES[tgt->mb.arr_type_index];
-        memcpy((c8 *) tgt->arr_body + (bytes * tgt_off), (c8 *) memAddr + (bytes * src_off), copy_len * (bytes));
+        memcpy((c8 *) jarray_body(tgt) + (bytes * tgt_off), (c8 *) memAddr + (bytes * src_off), copy_len * (bytes));
     }
 
 
@@ -1392,14 +1915,14 @@ s32 org_mini_reflect_DirectMemObj_copyFrom0(Runtime *runtime, JClass *clazz) {
     s32 dmo_len = getFieldInt(getInstanceFieldPtr(dmo, jvm_runtime_cache->dmo_length));
 
     s32 ret = 0;
-    if (src_off + copy_len > src->arr_length
+    if (src_off + copy_len > jarray_length(src)
         || tgt_off + copy_len > dmo_len) {
         Instance *exception = exception_create(JVM_EXCEPTION_ARRAYINDEXOUTOFBOUNDS, runtime);
         push_ref(runtime->stack, (__refer) exception);
         ret = RUNTIME_STATUS_EXCEPTION;
     } else {
         s32 bytes = DATA_TYPE_BYTES[src->mb.arr_type_index];
-        memcpy((c8 *) memAddr + (bytes * tgt_off), (c8 *) src->arr_body + (bytes * src_off), copy_len * (bytes));
+        memcpy((c8 *) memAddr + (bytes * tgt_off), (c8 *) jarray_body(src) + (bytes * src_off), copy_len * (bytes));
     }
 
 
@@ -1628,8 +2151,11 @@ s32 com_misc_Unsafe_objectFieldOffset(Runtime *runtime, JClass *clazz) {
     Instance *unsafe = localvar_getRefer(runtime->localvar, pos);
     pos++;
     FieldInfo *fi = (__refer) (intptr_t) localvar_getLong(runtime->localvar, pos);
-    push_long(runtime->stack, !fi ? -1 : (s64) (intptr_t)
-            fi->offset_instance);
+    // static fields have no instance offset; caller must use staticFieldOffset
+    push_long(runtime->stack, !fi || (fi->access_flags & ACC_STATIC)
+                                  ? -1
+                                  : (s64) (intptr_t)
+                                  fi->offset_instance);
     return 0;
 }
 
@@ -1638,8 +2164,11 @@ s32 com_misc_Unsafe_staticFieldOffset(Runtime *runtime, JClass *clazz) {
     Instance *unsafe = localvar_getRefer(runtime->localvar, pos);
     pos++;
     FieldInfo *fi = (__refer) (intptr_t) localvar_getLong(runtime->localvar, pos);
-    push_long(runtime->stack, !fi || !(fi->access_flags & ACC_STATIC) ? -1 : (s64) (intptr_t)
-            fi->offset);
+    // statics live in JClass.field_static, unreachable from any object base:
+    // return the ABSOLUTE address of the slot so get/putLong(null, addr) works.
+    push_long(runtime->stack, !fi || !(fi->access_flags & ACC_STATIC)
+                                  ? -1
+                                  : (s64) (intptr_t) getStaticFieldPtr(fi));
     return 0;
 }
 
@@ -1648,7 +2177,9 @@ s32 com_misc_Unsafe_objectFieldBase(Runtime *runtime, JClass *clazz) {
     Instance *unsafe = localvar_getRefer(runtime->localvar, pos);
     pos++;
     Instance *ins = localvar_getRefer(runtime->localvar, pos);
-    push_long(runtime->stack, ins ? -1 : (s64) (intptr_t) ins->obj_fields);
+    // Generic base: arrays expose the element area, plain objects the field area.
+    // JDK convention: a null base means offsets are absolute addresses (base 0).
+    push_long(runtime->stack, ins ? (s64) (intptr_t) instance_data_base(ins) : 0);
     return 0;
 }
 
@@ -1663,12 +2194,12 @@ s32 com_misc_Unsafe_compareAndSwapInt(Runtime *runtime, JClass *clazz) {
     s32 oldv = localvar_getInt(runtime->localvar, pos);
     pos++;
     s32 newv = localvar_getInt(runtime->localvar, pos);
-    if (!ins || offset < 0) {
+    if (offset < 0 || (!ins && offset == 0)) {
         Instance *ex = exception_create(JVM_EXCEPTION_NULLPOINTER, runtime);
         push_ref(runtime->stack, ex);
         return RUNTIME_STATUS_EXCEPTION;
     } else {
-        c8 *src = (c8 *) (ins ? ins->arr_body : NULL) + offset;
+        c8 *src = ins ? instance_data_base(ins) + offset : (c8 *) (intptr_t) offset;
         s32 *src32 = (s32 *) src;
         s32 ret = ATOMIC_CAS(src32, oldv, newv);
         push_int(runtime->stack, ret);
@@ -1687,17 +2218,15 @@ s32 com_misc_Unsafe_compareAndSwapLong(Runtime *runtime, JClass *clazz) {
     s64 oldv = localvar_getLong(runtime->localvar, pos);
     pos += 2;
     s64 newv = localvar_getLong(runtime->localvar, pos);
-    if (!ins || offset < 0) {
+    if (offset < 0 || (!ins && offset == 0)) {
         Instance *ex = exception_create(JVM_EXCEPTION_NULLPOINTER, runtime);
         push_ref(runtime->stack, ex);
         return RUNTIME_STATUS_EXCEPTION;
     } else {
-        c8 *src = (c8 *) (ins ? ins->arr_body : NULL) + offset;
-#if __JVM_ARCH_64__
-        s32 ret = (s32) ATOMIC_CAS((s64 *) src, oldv, newv);
-#else
-        s32 ret = ATOMIC_CAS((s64 *) src, oldv, newv);
-#endif
+        c8 *src = ins ? instance_data_base(ins) + offset : (c8 *) (intptr_t) offset;
+        // ATOMIC_CAS is 32-bit on MSVC (InterlockedCompareExchange/LONG);
+        // an 8-byte slot must use the 64-bit variant.
+        s32 ret = (s32) ATOMIC_CAS64((s64 *) src, oldv, newv);
         push_int(runtime->stack, ret);
         return 0;
     }
@@ -1714,15 +2243,15 @@ s32 com_misc_Unsafe_compareAndSwapObject(Runtime *runtime, JClass *clazz) {
     __refer oldv = localvar_getRefer(runtime->localvar, pos);
     pos++;
     __refer newv = localvar_getRefer(runtime->localvar, pos);
-    if (!ins || offset < 0) {
+    if (offset < 0 || (!ins && offset == 0)) {
         Instance *ex = exception_create(JVM_EXCEPTION_NULLPOINTER, runtime);
         push_ref(runtime->stack, ex);
         return RUNTIME_STATUS_EXCEPTION;
     } else {
-        c8 *src = (c8 *) (ins ? ins->arr_body : NULL) + offset;
+        c8 *src = ins ? instance_data_base(ins) + offset : (c8 *) (intptr_t) offset;
         s32 ret = 0;
         if (sizeof(__refer) == 8) {
-            ret = ATOMIC_CAS((s64 *) src, (s64) (intptr_t) oldv, (s64) (intptr_t) newv);
+            ret = (s32) ATOMIC_CAS64((s64 *) src, (s64) (intptr_t) oldv, (s64) (intptr_t) newv);
         } else {
             ret = ATOMIC_CAS((s32 *) src, (s32) (intptr_t) oldv, (s32) (intptr_t) newv);
         }
@@ -1740,21 +2269,49 @@ s32 com_misc_Unsafe_pack(Runtime *runtime, JClass *clazz) {
     s64 time = localvar_getLong(runtime->localvar, pos);
     pos += 2;
 
-    if (time < NANO_2_MILLS_SCALE)time = NANO_2_MILLS_SCALE;
-    s64 waitmills = absolute ? (time - currentTimeMillis()) : time / NANO_2_MILLS_SCALE;
-
-    s32 ret = 0;
-    Runtime *rt = runtime;// current thread
-    jthread_lock(&rt->thrd_info->pack, rt);
-    if (rt->thrd_info->is_unparked) {
-        rt->thrd_info->is_unparked = 0;
+    // JDK: park(false, 0) blocks until unpark/interrupt (no timeout).
+    s64 waitmills;
+    if (!absolute && time == 0) {
+        waitmills = -1; // infinite, applied as chunked waits below
     } else {
-        rt->thrd_info->is_unparked = 0;
-        //jvm_printf("++++++pack %llx  %d\n", (s64) (intptr_t) &runtime->thrd_info->pack.thread_lock->thread_cond, (s32) waitmills);
-        ret = jthread_waitTime(&rt->thrd_info->pack, rt, waitmills);
+        if (!absolute && time > 0 && time < NANO_2_MILLS_SCALE)time = NANO_2_MILLS_SCALE; // sub-ms -> 1ms
+        waitmills = absolute ? (time - currentTimeMillis()) : time / NANO_2_MILLS_SCALE;
+        if (waitmills < 0)waitmills = 0; // deadline already passed
+    }
+
+    Runtime *rt = runtime; // current thread
+    if (jthread_lock(&rt->thrd_info->pack, rt) != RUNTIME_STATUS_NORMAL) {
+        return 0;
+    }
+    for (;;) {
+        if (rt->thrd_info->is_unparked) {
+            rt->thrd_info->is_unparked = 0;
+            break;
+        }
+        if (rt->thrd_info->is_interrupt) {
+            break; // interrupted: return without clearing the flag (JDK)
+        }
+        if (waitmills == 0) {
+            break; // deadline reached
+        }
+        // Chunk the wait: jthread_wakeup notifies thrd_info->curThreadLock which
+        // may point elsewhere when the thread holds other monitors, so an
+        // interrupt-driven notify can be missed; the chunk timeout bounds the loss.
+        s64 chunk = waitmills < 0 || waitmills > 100 ? 100 : waitmills;
+        s32 ret = jthread_waitTime(&rt->thrd_info->pack, rt, chunk);
+        if (ret != RUNTIME_STATUS_NORMAL) {
+            // JDK: park never throws. Drop the InterruptedException pushed by
+            // jthread_waitTime and restore the interrupt flag for the caller.
+            pop_ref(runtime->stack);
+            rt->thrd_info->is_interrupt = 1;
+            break;
+        }
+        if (waitmills > 0) {
+            waitmills -= chunk;
+        }
     }
     jthread_unlock(&rt->thrd_info->pack, rt);
-    return ret;
+    return 0;
 }
 
 s32 com_misc_Unsafe_unpack(Runtime *runtime, JClass *clazz) {
@@ -1764,91 +2321,138 @@ s32 com_misc_Unsafe_unpack(Runtime *runtime, JClass *clazz) {
     Instance *thrd = localvar_getRefer(runtime->localvar, pos);
     pos++;
 
+    if (!thrd) return 0; // unpark(null): no-op
     Runtime *rt = jthread_get_stackframe_value(runtime->jvm, thrd);
-    jthread_lock(&rt->thrd_info->pack, rt);
-    if (rt && rt->thrd_info->thread_status != THREAD_STATUS_ZOMBIE) {
-        rt->thrd_info->is_unparked = 1;
-        jthread_notify(&rt->thrd_info->pack, rt);
-        //jvm_printf("----unpack %llx \n", (s64) (intptr_t) &rt->thrd_info->pack.thread_lock->thread_cond);
+    if (!rt) return 0; // not started or already reaped: nothing to signal
+
+    //The caller OS thread owns this mutex. Attribute monitor ownership to the
+    //caller runtime, not to the target thread being unparked.
+    if (jthread_lock(&rt->thrd_info->pack, runtime) != RUNTIME_STATUS_NORMAL) {
+        return 0;
     }
-    jthread_unlock(&rt->thrd_info->pack, rt);
+    if (rt->thrd_info->thread_status != THREAD_STATUS_ZOMBIE) {
+        rt->thrd_info->is_unparked = 1;
+        jthread_notify(&rt->thrd_info->pack, runtime);
+    }
+    jthread_unlock(&rt->thrd_info->pack, runtime);
+    return 0;
+}
+
+s32 com_misc_Unsafe_getAddress(Runtime *runtime, JClass *clazz) {
+    s32 pos = 0;
+    Instance *unsafe = localvar_getRefer(runtime->localvar, pos);
+    pos++;
+    s64 address = localvar_getLong(runtime->localvar, pos);
+
+    push_long(runtime->stack, (s64) (intptr_t) (*(__refer *) (intptr_t) address));
+    return 0;
+}
+
+s32 com_misc_Unsafe_putAddress(Runtime *runtime, JClass *clazz) {
+    s32 pos = 0;
+    Instance *unsafe = localvar_getRefer(runtime->localvar, pos);
+    pos++;
+    s64 address = localvar_getLong(runtime->localvar, pos);
+    pos += 2;
+    s64 x = localvar_getLong(runtime->localvar, pos);
+
+    *(__refer *) (intptr_t) address = (__refer) (intptr_t) x;
     return 0;
 }
 
 
 static java_native_method METHODS_REFLECT_TABLE[] = {
-        {"org/mini/vm/RefNative",          "refIdSize",                "()I",                                                                              org_mini_vm_RefNative_refIdSize},
-        {"org/mini/vm/RefNative",          "obj2id",                   "(Ljava/lang/Object;)J",                                                            org_mini_vm_RefNative_obj2id},
-        {"org/mini/vm/RefNative",          "id2obj",                   "(J)Ljava/lang/Object;",                                                            org_mini_vm_RefNative_id2obj},
-        {"org/mini/vm/RefNative",          "getClasses",               "()[Ljava/lang/Class;",                                                             org_mini_vm_RefNative_getClasses},
-        {"org/mini/vm/RefNative",          "getBootstrapClassByName",  "(Ljava/lang/String;)Ljava/lang/Class;",                                            org_mini_vm_RefNative_getBootstrapClassByName},
-        {"org/mini/vm/RefNative",          "newWithoutInit",           "(Ljava/lang/Class;)Ljava/lang/Object;",                                            org_mini_vm_RefNative_newWithoutInit},
-        {"org/mini/vm/RefNative",          "setLocalVal",              "(JIBJI)I",                                                                         org_mini_vm_RefNative_setLocalVal},
-        {"org/mini/vm/RefNative",          "getLocalVal",              "(JILorg/mini/jdwp/type/ValueType;)I",                                              org_mini_vm_RefNative_getLocalVal},
-        {"org/mini/vm/RefNative",          "getThreads",               "()[Ljava/lang/Thread;",                                                            org_mini_vm_RefNative_getThreads},
-        {"org/mini/vm/RefNative",          "getStatus",                "(Ljava/lang/Thread;)I",                                                            org_mini_vm_RefNative_getStatus},
-        {"org/mini/vm/RefNative",          "suspendThread",            "(Ljava/lang/Thread;)I",                                                            org_mini_vm_RefNative_suspendThread},
-        {"org/mini/vm/RefNative",          "resumeThread",             "(Ljava/lang/Thread;)I",                                                            org_mini_vm_RefNative_resumeThread},
-        {"org/mini/vm/RefNative",          "getSuspendCount",          "(Ljava/lang/Thread;)I",                                                            org_mini_vm_RefNative_getSuspendCount},
-        {"org/mini/vm/RefNative",          "getFrameCount",            "(Ljava/lang/Thread;)I",                                                            org_mini_vm_RefNative_getFrameCount},
-        {"org/mini/vm/RefNative",          "stopThread",               "(Ljava/lang/Thread;Ljava/lang/Object;)I",                                          org_mini_vm_RefNative_stopThread},
-        {"org/mini/vm/RefNative",          "getStackFrame",            "(Ljava/lang/Thread;)J",                                                            org_mini_vm_RefNative_getStackFrame},
-        {"org/mini/vm/RefNative",          "getGarbageMarkCounter",    "()I",                                                                              org_mini_vm_RefNative_getGarbageMarkCounter},
-        {"org/mini/vm/RefNative",          "getGarbageStatus",         "()I",                                                                              org_mini_vm_RefNative_getGarbageStatus},
-        {"org/mini/vm/RefNative",          "getCallerClass",           "()Ljava/lang/Class;",                                                              org_mini_vm_RefNative_getCallerClass},
-        {"org/mini/vm/RefNative",          "defineClass",              "(Ljava/lang/ClassLoader;Ljava/lang/String;[BII)Ljava/lang/Class;",                 org_mini_vm_RefNative_defineClass},
-        {"org/mini/vm/RefNative",          "findLoadedClass0",         "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;",                     org_mini_vm_RefNative_findLoadedClass0},
-        {"org/mini/vm/RefNative",          "findResource0",            "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/net/URL;",                        org_mini_vm_RefNative_findResource0},
-        {"org/mini/vm/RefNative",          "initNativeClassLoader",    "(Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;)V",                                org_mini_vm_RefNative_initNativeClassLoader},
-        {"org/mini/vm/RefNative",          "destroyNativeClassLoader", "(Ljava/lang/ClassLoader;)V",                                                       org_mini_vm_RefNative_destroyNativeClassLoader},
-        {"org/mini/vm/RefNative",          "addJarToClasspath",        "(Ljava/lang/String;)V",                                                            org_mini_vm_RefNative_addJarToClasspath},
-        {"org/mini/vm/RefNative",          "heap_calloc",              "(I)J",                                                                             org_mini_vm_RefNative_heap_calloc},
-        {"org/mini/vm/RefNative",          "heap_free",                "(J)V",                                                                             org_mini_vm_RefNative_heap_free},
-        {"org/mini/vm/RefNative",          "heap_put_byte",            "(JIB)V",                                                                           org_mini_vm_RefNative_heap_put_byte},
-        {"org/mini/vm/RefNative",          "heap_get_byte",            "(JI)B",                                                                            org_mini_vm_RefNative_heap_get_byte},
-        {"org/mini/vm/RefNative",          "heap_put_short",           "(JIS)V",                                                                           org_mini_vm_RefNative_heap_put_short},
-        {"org/mini/vm/RefNative",          "heap_get_short",           "(JI)S",                                                                            org_mini_vm_RefNative_heap_get_short},
-        {"org/mini/vm/RefNative",          "heap_put_int",             "(JII)V",                                                                           org_mini_vm_RefNative_heap_put_int},
-        {"org/mini/vm/RefNative",          "heap_get_int",             "(JI)I",                                                                            org_mini_vm_RefNative_heap_get_int},
-        {"org/mini/vm/RefNative",          "heap_put_long",            "(JIJ)V",                                                                           org_mini_vm_RefNative_heap_put_long},
-        {"org/mini/vm/RefNative",          "heap_get_long",            "(JI)J",                                                                            org_mini_vm_RefNative_heap_get_long},
-        {"org/mini/vm/RefNative",          "heap_put_float",           "(JIF)V",                                                                           org_mini_vm_RefNative_heap_put_int},
-        {"org/mini/vm/RefNative",          "heap_get_float",           "(JI)F",                                                                            org_mini_vm_RefNative_heap_get_int},
-        {"org/mini/vm/RefNative",          "heap_put_double",          "(JID)V",                                                                           org_mini_vm_RefNative_heap_put_long},
-        {"org/mini/vm/RefNative",          "heap_get_double",          "(JI)D",                                                                            org_mini_vm_RefNative_heap_get_long},
-        {"org/mini/vm/RefNative",          "heap_put_ref",             "(JILjava/lang/Object;)V",                                                          org_mini_vm_RefNative_heap_put_ref},
-        {"org/mini/vm/RefNative",          "heap_get_ref",             "(JI)Ljava/lang/Object;",                                                           org_mini_vm_RefNative_heap_get_ref},
-        {"org/mini/vm/RefNative",          "heap_copy",                "(JIJII)V",                                                                         org_mini_vm_RefNative_heap_copy},
-        {"org/mini/vm/RefNative",          "heap_bin_search",          "(JIJI)I",                                                                          org_mini_vm_RefNative_heap_bin_search},
-        {"org/mini/vm/RefNative",          "heap_fill",                "(JIJI)V",                                                                          org_mini_vm_RefNative_heap_fill},
-        {"org/mini/vm/RefNative",          "heap_endian",              "()I",                                                                              org_mini_vm_RefNative_heap_little_endian},
-        {"org/mini/reflect/ReflectClass",  "mapClass",                 "(J)V",                                                                             org_mini_reflect_ReflectClass_mapClass},
-        {"org/mini/reflect/ReflectField",  "mapField",                 "(J)V",                                                                             org_mini_reflect_ReflectField_mapField},
-        {"org/mini/reflect/ReflectField",  "getFieldVal",              "(Ljava/lang/Object;J)J",                                                           org_mini_reflect_ReflectField_getFieldVal},
-        {"org/mini/reflect/ReflectField",  "setFieldVal",              "(Ljava/lang/Object;JJ)V",                                                          org_mini_reflect_ReflectField_setFieldVal},
-        {"org/mini/reflect/ReflectMethod", "mapMethod",                "(J)V",                                                                             org_mini_reflect_ReflectMethod_mapMethod},
-        {"org/mini/reflect/ReflectMethod", "invokeMethod",             "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",                        org_mini_reflect_ReflectMethod_invokeMethod},
-        {"org/mini/reflect/ReflectMethod", "getExceptionTypes0",       "(J)[Ljava/lang/Class;",                                                            org_mini_reflect_ReflectMethod_getExceptionTypes0},
-        {"org/mini/reflect/ReflectMethod", "findMethod0",              "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J", org_mini_reflect_ReflectMethod_findMethod0},
-        {"org/mini/reflect/StackFrame",    "mapRuntime",               "(J)V",                                                                             org_mini_reflect_StackFrame_mapRuntime},
-        {"org/mini/reflect/ReflectArray",  "mapArray",                 "(Ljava/lang/Object;)V",                                                            org_mini_reflect_ReflectArray_mapArray},
-        {"org/mini/reflect/ReflectArray",  "getLength",                "(Ljava/lang/Object;)I",                                                            org_mini_reflect_ReflectArray_getLength},
-        {"org/mini/reflect/ReflectArray",  "getTypeTag",               "(Ljava/lang/Object;)B",                                                            org_mini_reflect_ReflectArray_getTypeTag},
-        {"org/mini/reflect/ReflectArray",  "getBodyPtr",               "(Ljava/lang/Object;)J",                                                            org_mini_reflect_ReflectArray_getArrayBodyPtr},
-        {"org/mini/reflect/ReflectArray",  "newArray",                 "(Ljava/lang/Class;I)Ljava/lang/Object;",                                           org_mini_reflect_ReflectArray_newArray},
-        {"org/mini/reflect/ReflectArray",  "multiNewArray",            "(Ljava/lang/Class;[I)Ljava/lang/Object;",                                          org_mini_reflect_ReflectArray_multiNewArray},
-        {"org/mini/reflect/DirectMemObj",  "setVal",                   "(IJ)V",                                                                            org_mini_reflect_DirectMemObj_setVal},
-        {"org/mini/reflect/DirectMemObj",  "getVal",                   "(I)J",                                                                             org_mini_reflect_DirectMemObj_getVal},
-        {"org/mini/reflect/DirectMemObj",  "copyTo0",                  "(ILjava/lang/Object;II)V",                                                         org_mini_reflect_DirectMemObj_copyTo0},
-        {"org/mini/reflect/DirectMemObj",  "copyFrom0",                "(ILjava/lang/Object;II)V",                                                         org_mini_reflect_DirectMemObj_copyFrom0},
-        {"sun/misc/Unsafe",                "objectFieldOffset",        "(J)J",                                                                             com_misc_Unsafe_objectFieldOffset},
-        {"sun/misc/Unsafe",                "objectFieldBase",          "(Ljava/lang/Object;)J",                                                            com_misc_Unsafe_objectFieldBase},
-        {"sun/misc/Unsafe",                "staticFieldOffset",        "(J)J",                                                                             com_misc_Unsafe_staticFieldOffset},
-        {"sun/misc/Unsafe",                "compareAndSwapInt",        "(Ljava/lang/Object;JII)Z",                                                         com_misc_Unsafe_compareAndSwapInt},
-        {"sun/misc/Unsafe",                "compareAndSwapLong",       "(Ljava/lang/Object;JJJ)Z",                                                         com_misc_Unsafe_compareAndSwapLong},
-        {"sun/misc/Unsafe",                "compareAndSwapObject",     "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z",                       com_misc_Unsafe_compareAndSwapObject},
-        {"sun/misc/Unsafe",                "park",                     "(ZJ)V",                                                                            com_misc_Unsafe_pack},
-        {"sun/misc/Unsafe",                "unpark",                   "(Ljava/lang/Object;)V",                                                            com_misc_Unsafe_unpack},
+    {"org/mini/vm/RefNative", "refIdSize", "()I", org_mini_vm_RefNative_refIdSize},
+    {"org/mini/vm/RefNative", "obj2id", "(Ljava/lang/Object;)J", org_mini_vm_RefNative_obj2id},
+    {"org/mini/vm/RefNative", "id2obj", "(J)Ljava/lang/Object;", org_mini_vm_RefNative_id2obj},
+    {"org/mini/vm/RefNative", "getClasses", "()[Ljava/lang/Class;", org_mini_vm_RefNative_getClasses},
+    {"org/mini/vm/RefNative", "getBootstrapClassByName", "(Ljava/lang/String;)Ljava/lang/Class;", org_mini_vm_RefNative_getBootstrapClassByName},
+    {"org/mini/vm/RefNative", "newWithoutInit", "(Ljava/lang/Class;)Ljava/lang/Object;", org_mini_vm_RefNative_newWithoutInit},
+    {"org/mini/vm/RefNative", "setLocalVal", "(JIBJI)I", org_mini_vm_RefNative_setLocalVal},
+    {"org/mini/vm/RefNative", "getLocalVal", "(JILorg/mini/jdwp/type/ValueType;)I", org_mini_vm_RefNative_getLocalVal},
+    {"org/mini/vm/RefNative", "getThreads", "()[Ljava/lang/Thread;", org_mini_vm_RefNative_getThreads},
+    {"org/mini/vm/RefNative", "getStatus", "(Ljava/lang/Thread;)I", org_mini_vm_RefNative_getStatus},
+    {"org/mini/vm/RefNative", "suspendThread", "(Ljava/lang/Thread;)I", org_mini_vm_RefNative_suspendThread},
+    {"org/mini/vm/RefNative", "resumeThread", "(Ljava/lang/Thread;)I", org_mini_vm_RefNative_resumeThread},
+    {"org/mini/vm/RefNative", "getSuspendCount", "(Ljava/lang/Thread;)I", org_mini_vm_RefNative_getSuspendCount},
+    {"org/mini/vm/RefNative", "getFrameCount", "(Ljava/lang/Thread;)I", org_mini_vm_RefNative_getFrameCount},
+    {"org/mini/vm/RefNative", "stopThread", "(Ljava/lang/Thread;Ljava/lang/Object;)I", org_mini_vm_RefNative_stopThread},
+    {"org/mini/vm/RefNative", "getThreadTarget", "(Ljava/lang/Thread;)Ljava/lang/Runnable;", org_mini_vm_RefNative_getThreadTarget},
+    {"org/mini/vm/RefNative", "getStackFrame", "(Ljava/lang/Thread;)J", org_mini_vm_RefNative_getStackFrame},
+    {"org/mini/vm/RefNative", "getGarbageMarkCounter", "()I", org_mini_vm_RefNative_getGarbageMarkCounter},
+    {"org/mini/vm/RefNative", "getGarbageStatus", "()I", org_mini_vm_RefNative_getGarbageStatus},
+    {"org/mini/vm/RefNative", "dumpHeap", "(Ljava/lang/String;I)I", org_mini_vm_RefNative_dumpHeap},
+    {"org/mini/vm/RefNative", "getCallerClass", "()Ljava/lang/Class;", org_mini_vm_RefNative_getCallerClass},
+    {"org/mini/vm/RefNative", "defineClass", "(Ljava/lang/ClassLoader;Ljava/lang/String;[BII)Ljava/lang/Class;", org_mini_vm_RefNative_defineClass},
+    {"org/mini/vm/RefNative", "findLoadedClass0", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;", org_mini_vm_RefNative_findLoadedClass0},
+    {"org/mini/vm/RefNative", "findResource0", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/net/URL;", org_mini_vm_RefNative_findResource0},
+    {"org/mini/vm/RefNative", "initNativeClassLoader", "(Ljava/lang/ClassLoader;Ljava/lang/ClassLoader;)V", org_mini_vm_RefNative_initNativeClassLoader},
+    {"org/mini/vm/RefNative", "destroyNativeClassLoader", "(Ljava/lang/ClassLoader;)V", org_mini_vm_RefNative_destroyNativeClassLoader},
+    {"org/mini/vm/RefNative", "addJarToClasspath", "(Ljava/lang/String;)V", org_mini_vm_RefNative_addJarToClasspath},
+    {"org/mini/vm/RefNative", "stringFromUtf8Bytes", "(Ljava/lang/String;[BII)V", org_mini_vm_RefNative_stringFromUtf8Bytes},
+    {"org/mini/vm/RefNative", "stringToUtf8Bytes", "(Ljava/lang/String;)[B", org_mini_vm_RefNative_stringToUtf8Bytes},
+    {"org/mini/vm/RefNative", "toCstyleBytes", "(Ljava/lang/String;)[B", org_mini_vm_RefNative_toCstyleBytes},
+    {"org/mini/vm/RefNative", "resetProfile", "()V", org_mini_vm_RefNative_resetProfile},
+    {"org/mini/vm/RefNative", "getProfileAll", "()Ljava/lang/String;", org_mini_vm_RefNative_getProfileAll},
+    {"org/mini/vm/RefNative", "watchSlowCallMethod", "(IJ)V", org_mini_vm_RefNative_watchSlowCallMethod},
+    {"org/mini/vm/RefNative", "unwatchSlowCallMethod", "(I)V", org_mini_vm_RefNative_unwatchSlowCallMethod},
+    {"org/mini/vm/RefNative", "clearSlowCallWatch", "()V", org_mini_vm_RefNative_clearSlowCallWatch},
+    {"org/mini/vm/RefNative", "clearSlowCallCache", "()V", org_mini_vm_RefNative_clearSlowCallCache},
+    {"org/mini/vm/RefNative", "getSlowCallSnapshotList", "()[Ljava/lang/String;", org_mini_vm_RefNative_getSlowCallSnapshotList},
+    {"org/mini/vm/RefNative", "getSlowCallStackSnapshot", "(I)[B", org_mini_vm_RefNative_getSlowCallStackSnapshot},
+    {"org/mini/vm/RefNative", "getMethodByUniId", "(I)Ljava/lang/String;", org_mini_vm_RefNative_getMethodByUniId},
+    {"org/mini/vm/RefNative", "getSlowCallWatchMethods", "()Ljava/lang/String;", org_mini_vm_RefNative_getSlowCallWatchMethods},
+    {"org/mini/vm/RefNative", "heap_calloc", "(I)J", org_mini_vm_RefNative_heap_calloc},
+    {"org/mini/vm/RefNative", "heap_free", "(J)V", org_mini_vm_RefNative_heap_free},
+    {"org/mini/vm/RefNative", "heap_put_byte", "(JIB)V", org_mini_vm_RefNative_heap_put_byte},
+    {"org/mini/vm/RefNative", "heap_get_byte", "(JI)B", org_mini_vm_RefNative_heap_get_byte},
+    {"org/mini/vm/RefNative", "heap_put_short", "(JIS)V", org_mini_vm_RefNative_heap_put_short},
+    {"org/mini/vm/RefNative", "heap_get_short", "(JI)S", org_mini_vm_RefNative_heap_get_short},
+    {"org/mini/vm/RefNative", "heap_put_int", "(JII)V", org_mini_vm_RefNative_heap_put_int},
+    {"org/mini/vm/RefNative", "heap_get_int", "(JI)I", org_mini_vm_RefNative_heap_get_int},
+    {"org/mini/vm/RefNative", "heap_put_long", "(JIJ)V", org_mini_vm_RefNative_heap_put_long},
+    {"org/mini/vm/RefNative", "heap_get_long", "(JI)J", org_mini_vm_RefNative_heap_get_long},
+    {"org/mini/vm/RefNative", "heap_put_float", "(JIF)V", org_mini_vm_RefNative_heap_put_int},
+    {"org/mini/vm/RefNative", "heap_get_float", "(JI)F", org_mini_vm_RefNative_heap_get_int},
+    {"org/mini/vm/RefNative", "heap_put_double", "(JID)V", org_mini_vm_RefNative_heap_put_long},
+    {"org/mini/vm/RefNative", "heap_get_double", "(JI)D", org_mini_vm_RefNative_heap_get_long},
+    {"org/mini/vm/RefNative", "heap_put_ref", "(JILjava/lang/Object;)V", org_mini_vm_RefNative_heap_put_ref},
+    {"org/mini/vm/RefNative", "heap_get_ref", "(JI)Ljava/lang/Object;", org_mini_vm_RefNative_heap_get_ref},
+    {"org/mini/vm/RefNative", "heap_copy", "(JIJII)V", org_mini_vm_RefNative_heap_copy},
+    {"org/mini/vm/RefNative", "heap_bin_search", "(JIJI)I", org_mini_vm_RefNative_heap_bin_search},
+    {"org/mini/vm/RefNative", "heap_fill", "(JIJI)V", org_mini_vm_RefNative_heap_fill},
+    {"org/mini/vm/RefNative", "heap_endian", "()I", org_mini_vm_RefNative_heap_little_endian},
+    {"org/mini/reflect/ReflectClass", "mapClass", "(J)V", org_mini_reflect_ReflectClass_mapClass},
+    {"org/mini/reflect/ReflectField", "mapField", "(J)V", org_mini_reflect_ReflectField_mapField},
+    {"org/mini/reflect/ReflectField", "getFieldVal", "(Ljava/lang/Object;J)J", org_mini_reflect_ReflectField_getFieldVal},
+    {"org/mini/reflect/ReflectField", "setFieldVal", "(Ljava/lang/Object;JJ)V", org_mini_reflect_ReflectField_setFieldVal},
+    {"org/mini/reflect/ReflectMethod", "mapMethod", "(J)V", org_mini_reflect_ReflectMethod_mapMethod},
+    {"org/mini/reflect/ReflectMethod", "invokeMethod", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", org_mini_reflect_ReflectMethod_invokeMethod},
+    {"org/mini/reflect/ReflectMethod", "getExceptionTypes0", "(J)[Ljava/lang/Class;", org_mini_reflect_ReflectMethod_getExceptionTypes0},
+    {"org/mini/reflect/ReflectMethod", "findMethod0", "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J", org_mini_reflect_ReflectMethod_findMethod0},
+    {"org/mini/reflect/StackFrame", "mapRuntime", "(J)V", org_mini_reflect_StackFrame_mapRuntime},
+    {"org/mini/reflect/ReflectArray", "mapArray", "(Ljava/lang/Object;)V", org_mini_reflect_ReflectArray_mapArray},
+    {"org/mini/reflect/ReflectArray", "getLength", "(Ljava/lang/Object;)I", org_mini_reflect_ReflectArray_getLength},
+    {"org/mini/reflect/ReflectArray", "getTypeTag", "(Ljava/lang/Object;)B", org_mini_reflect_ReflectArray_getTypeTag},
+    {"org/mini/reflect/ReflectArray", "getBodyPtr", "(Ljava/lang/Object;)J", org_mini_reflect_ReflectArray_getArrayBodyPtr},
+    {"org/mini/reflect/ReflectArray", "newArray", "(Ljava/lang/Class;I)Ljava/lang/Object;", org_mini_reflect_ReflectArray_newArray},
+    {"org/mini/reflect/ReflectArray", "multiNewArray", "(Ljava/lang/Class;[I)Ljava/lang/Object;", org_mini_reflect_ReflectArray_multiNewArray},
+    {"org/mini/reflect/DirectMemObj", "setVal", "(IJ)V", org_mini_reflect_DirectMemObj_setVal},
+    {"org/mini/reflect/DirectMemObj", "getVal", "(I)J", org_mini_reflect_DirectMemObj_getVal},
+    {"org/mini/reflect/DirectMemObj", "copyTo0", "(ILjava/lang/Object;II)V", org_mini_reflect_DirectMemObj_copyTo0},
+    {"org/mini/reflect/DirectMemObj", "copyFrom0", "(ILjava/lang/Object;II)V", org_mini_reflect_DirectMemObj_copyFrom0},
+    {"sun/misc/Unsafe", "objectFieldOffset", "(J)J", com_misc_Unsafe_objectFieldOffset},
+    {"sun/misc/Unsafe", "objectFieldBase", "(Ljava/lang/Object;)J", com_misc_Unsafe_objectFieldBase},
+    {"sun/misc/Unsafe", "staticFieldOffset", "(J)J", com_misc_Unsafe_staticFieldOffset},
+    {"sun/misc/Unsafe", "compareAndSwapInt", "(Ljava/lang/Object;JII)Z", com_misc_Unsafe_compareAndSwapInt},
+    {"sun/misc/Unsafe", "compareAndSwapLong", "(Ljava/lang/Object;JJJ)Z", com_misc_Unsafe_compareAndSwapLong},
+    {"sun/misc/Unsafe", "compareAndSwapObject", "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z", com_misc_Unsafe_compareAndSwapObject},
+    {"sun/misc/Unsafe", "park", "(ZJ)V", com_misc_Unsafe_pack},
+    {"sun/misc/Unsafe", "unpark", "(Ljava/lang/Object;)V", com_misc_Unsafe_unpack},
+    {"sun/misc/Unsafe", "getAddress", "(J)J", com_misc_Unsafe_getAddress},
+    {"sun/misc/Unsafe", "putAddress", "(JJ)V", com_misc_Unsafe_putAddress},
+    {"org/mini/vm/RefNative", "resetProfile", "()V", org_mini_vm_RefNative_resetProfile},
+    {"org/mini/vm/RefNative", "getProfileAll", "()Ljava/lang/String;", org_mini_vm_RefNative_getProfileAll},
 
 };
 

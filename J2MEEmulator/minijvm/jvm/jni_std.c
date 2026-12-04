@@ -52,7 +52,12 @@ s32 com_sun_cldc_io_ResourceInputStream_open(Runtime *runtime, JClass *clazz) {
     if (buf) {
         s32 _j_t_bytes = buf->wp;
         Instance *_arr = jarray_create_by_type_index(runtime, _j_t_bytes, DATATYPE_BYTE);
-        bytebuf_read_batch(buf, _arr->arr_body, _j_t_bytes);
+        if (!_arr) {
+            bytebuf_destroy(buf);
+            utf8_destroy(path);
+            return exception_throw_out_of_memory(runtime);
+        }
+        bytebuf_read_batch(buf, jarray_body(_arr), _j_t_bytes);
         bytebuf_destroy(buf);
         push_ref(runtime->stack, _arr);
     } else {
@@ -69,7 +74,7 @@ s32 com_sun_cldc_io_ResourceInputStream_open(Runtime *runtime, JClass *clazz) {
 s32 java_lang_Class_forName(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *jstr = (Instance *) localvar_getRefer(runtime->localvar, 0);
-    s32 resolve = localvar_getInt(runtime->localvar, 1);
+    s32 initialize = localvar_getInt(runtime->localvar, 1);
     Instance *classloader = (Instance *) localvar_getRefer(runtime->localvar, 2);
     JClass *cl = NULL;
     s32 ret = RUNTIME_STATUS_NORMAL;
@@ -77,7 +82,10 @@ s32 java_lang_Class_forName(Runtime *runtime, JClass *clazz) {
         Utf8String *ustr = utf8_create();
         jstring_2_utf8(jstr, ustr, runtime);
         utf8_replace_c(ustr, ".", "/");
-        cl = classes_load_get_with_clinit(classloader, ustr, runtime);
+        /* Loading/linking a class does not initialize it unless requested. */
+        cl = initialize
+             ? classes_load_get_with_clinit(classloader, ustr, runtime)
+             : classes_load_get_with_resolve(classloader, ustr, runtime);
         if (!cl) {
             Instance *exception = exception_create_str(JVM_EXCEPTION_CLASSNOTFOUND, runtime, utf8_cstr(ustr));
             push_ref(stack, (__refer) exception);
@@ -104,15 +112,22 @@ s32 java_lang_Class_newInstance(Runtime *runtime, JClass *clazz) {
     JClass *cl = insOfJavaLangClass_get_classHandle(runtime, (Instance *) localvar_getRefer(runtime->localvar, 0));
     Instance *ins = NULL;
     s32 ret = 0;
-    if (cl && !cl->mb.arr_type_index) {//class exists and not array class
-        ins = instance_create(runtime, cl);
-        instance_hold_to_thread(ins, runtime);
-        instance_init(ins, runtime);
-        instance_release_from_thread(ins, runtime);
+    if (cl && !cl->mb.arr_type_index) {
+        //class exists and not array class
+        if (cl->cff.access_flags & (ACC_ABSTRACT | ACC_INTERFACE)) {
+            //if class is abstract or  interface, can't new
+        } else {
+            ins = instance_create(runtime, cl);
+            if (ins && instance_hold_to_thread(ins, runtime) == 0) {
+                instance_init(ins, runtime);
+                instance_release_from_thread(ins, runtime);
+            } else {
+                ins = NULL;
+            }
+        }
     }
     if (ins) {
         push_ref(stack, (__refer) ins);
-
     } else {
         Instance *exception = exception_create(JVM_EXCEPTION_INSTANTIATION, runtime);
         push_ref(stack, (__refer) exception);
@@ -162,7 +177,8 @@ s32 java_lang_Class_isInterface(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     JClass *cl = insOfJavaLangClass_get_classHandle(runtime, (Instance *) localvar_getRefer(runtime->localvar, 0));
 
-    if (cl->cff.access_flags & ACC_INTERFACE) {//
+    if (cl->cff.access_flags & ACC_INTERFACE) {
+        //
         push_int(stack, 1);
     } else {
         push_int(stack, 0);
@@ -227,7 +243,6 @@ s32 java_lang_Class_getSuperclass(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     JClass *cl = insOfJavaLangClass_get_classHandle(runtime, (Instance *) localvar_getRefer(runtime->localvar, 0));
     if (cl) {
-
         JClass *scl = getSuperClass(cl);
         push_ref(stack, scl ? insOfJavaLangClass_create_get(runtime, scl) : NULL);
     } else {
@@ -243,14 +258,23 @@ s32 java_lang_Class_getSuperclass(Runtime *runtime, JClass *clazz) {
 s32 java_lang_Class_getInterfaces(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     JClass *cl = insOfJavaLangClass_get_classHandle(runtime, (Instance *) localvar_getRefer(runtime->localvar, 0));
-    s32 len = cl ? cl->interfacePool.clasz_used : 0;
+    s32 is_array = cl && cl->name && utf8_char_at(cl->name, 0) == '[';
+    s32 len = is_array ? 2 : cl ? cl->interfacePool.clasz_used : 0;
     Utf8String *ustr = utf8_create_c(STR_INS_JAVA_LANG_CLASS);
-    Instance *jarr = jarray_create_by_type_name(runtime, len, ustr, cl->jloader);
+    Instance *jarr = jarray_create_by_type_name(runtime, len, ustr, NULL);
     utf8_destroy(ustr);
+    if (!jarr) return exception_throw_out_of_memory(runtime);
     s32 i;
     for (i = 0; i < len; i++) {
-        ConstantClassRef *ccr = (cl->interfacePool.clasz + i);
-        JClass *other = classes_load_get_with_clinit(cl->jloader, class_get_constant_utf8(cl, ccr->stringIndex)->utfstr, runtime);
+        JClass *other;
+        if (is_array) {
+            Utf8String *interface_name = utf8_create_c(i == 0 ? "java/lang/Cloneable" : "java/io/Serializable");
+            other = classes_load_get_with_resolve(NULL, interface_name, runtime);
+            utf8_destroy(interface_name);
+        } else {
+            ConstantClassRef *ccr = (cl->interfacePool.clasz + i);
+            other = classes_load_get_with_resolve(cl->jloader, class_get_constant_utf8(cl, ccr->stringIndex)->utfstr, runtime);
+        }
         if (other) {
             Instance *cins = insOfJavaLangClass_create_get(runtime, other);
             jarray_set_field(jarr, i, (s64) (intptr_t) cins);
@@ -288,24 +312,8 @@ s32 java_lang_Class_getComponentType(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *ins = (Instance *) localvar_getRefer(runtime->localvar, 0);
     JClass *other = insOfJavaLangClass_get_classHandle(runtime, ins);
-    s32 idx = utf8_last_indexof_c(other->name, "[");
-    if (idx > 0) {
-        Utf8String *ustr = utf8_create_part(other->name, idx + 1, other->name->length - 1 - idx);
-        c8 ch = utf8_index_of(ustr, 0);
-        if (ch == 'L') {
-            utf8_substring(ustr, 1, ustr->length - 2);
-        } else {
-            c8 *cstr = getDataTypeFullName(ch);
-            utf8_clear(ustr);
-            utf8_append_c(ustr, cstr);
-        }
-
-        JClass *cl = classes_load_get_with_clinit(other->jloader, ustr, runtime);
-        if (cl) {
-            push_ref(stack, cl->ins_class);
-        } else {
-            push_ref(stack, NULL);
-        }
+    if (other && other->component_class) {
+        push_ref(stack, insOfJavaLangClass_create_get(runtime, other->component_class));
     } else {
         push_ref(stack, NULL);
     }
@@ -386,7 +394,8 @@ s32 java_lang_Math_random(Runtime *runtime, JClass *clazz) {
     f64 r = 0.0f;
     s32 i;
     s32 times = 0;
-    if (!is_random_init) { // Setting seed only necessary once.
+    if (!is_random_init) {
+        // Setting seed only necessary once.
         srand((u32) time(0));
         is_random_init = TRUE;
     }
@@ -652,9 +661,17 @@ s32 java_lang_Runtime_exitInternal(Runtime *runtime, JClass *clazz) {
 
 s32 java_lang_Runtime_freeMemory(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
+#if __JVM_PRI_ALLOC__
+    {
+        u64 limit = pri_alloc_get_limit();
+        u64 used = pri_alloc_get_live_bytes();
+        push_long(stack, (s64) (used < limit ? limit - used : 0));
+    }
+#else
     spin_lock(&runtime->jvm->collector->lock);
     push_long(stack, runtime->jvm->max_heap_size - runtime->jvm->collector->obj_heap_size);
     spin_unlock(&runtime->jvm->collector->lock);
+#endif
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
     jvm_printf("java_lang_Runtime_freeMemory \n");
@@ -665,7 +682,11 @@ s32 java_lang_Runtime_freeMemory(Runtime *runtime, JClass *clazz) {
 s32 java_lang_Runtime_totalMemory(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
 
+#if __JVM_PRI_ALLOC__
+    push_long(stack, (s64) pri_alloc_get_limit());
+#else
     push_long(stack, runtime->jvm->max_heap_size);
+#endif
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
     jvm_printf("java_lang_Runtime_totalMemory \n");
@@ -674,8 +695,7 @@ s32 java_lang_Runtime_totalMemory(Runtime *runtime, JClass *clazz) {
 }
 
 s32 java_lang_Runtime_gc(Runtime *runtime, JClass *clazz) {
-
-    runtime->jvm->collector->lastgc = 0;//active gc now
+    runtime->jvm->collector->lastgc = 0; //active gc now
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
@@ -688,6 +708,7 @@ s32 java_lang_Runtime_addShutdownHook(Runtime *runtime, JClass *clazz) {
     Instance *jruntime = (Instance *) localvar_getRefer(runtime->localvar, 0);
     Instance *jthread = (Instance *) localvar_getRefer(runtime->localvar, 1);
     arraylist_push_back(runtime->jvm->shutdown_hook, jthread);
+    gc_obj_hold(runtime->jvm->collector, (__refer) jthread);
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
@@ -700,15 +721,15 @@ extern s32 os_execute(Runtime *runtime, Instance *jstrArr, Instance *jlongArr, A
 
 s32 java_lang_Runtime_exec(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
-    Instance *jstrArr = (Instance *) localvar_getRefer(runtime->localvar, 0);//String[] cmdline
-    Instance *jlongArr = (Instance *) localvar_getRefer(runtime->localvar, 1);//long[] process
+    Instance *jstrArr = (Instance *) localvar_getRefer(runtime->localvar, 0); //String[] cmdline
+    Instance *jlongArr = (Instance *) localvar_getRefer(runtime->localvar, 1); //long[] process
 
     s32 i;
-    ArrayList *ustrList = arraylist_create(jstrArr->arr_length);
-    ArrayList *cstrList = arraylist_create(jstrArr->arr_length);
+    ArrayList *ustrList = arraylist_create(jarray_length(jstrArr));
+    ArrayList *cstrList = arraylist_create(jarray_length(jstrArr));
 
     ByteBuf *buf = bytebuf_create(1024);
-    for (i = 0; i < jstrArr->arr_length; i++) {
+    for (i = 0; i < jarray_length(jstrArr); i++) {
         Instance *jstr = (__refer) (intptr_t) jarray_get_field(jstrArr, i);
         Utf8String *ustr = utf8_create();
         jstring_2_utf8(jstr, ustr, runtime);
@@ -717,7 +738,7 @@ s32 java_lang_Runtime_exec(Runtime *runtime, JClass *clazz) {
         bytebuf_write_batch(buf, (c8 *) utf8_cstr(ustr), ustr->length);
         bytebuf_write(buf, ' ');
     }
-    arraylist_push_back(cstrList, NULL);//
+    arraylist_push_back(cstrList, NULL); //
     bytebuf_write(buf, 0);
 
     s32 ret = os_execute(runtime, jstrArr, jlongArr, cstrList, buf->buf);
@@ -772,8 +793,11 @@ s32 java_lang_Runtime_kill(Runtime *runtime, JClass *clazz) {
 }
 
 s32 java_lang_Runtime_maxMemory(Runtime *runtime, JClass *clazz) {
-
+#if __JVM_PRI_ALLOC__
+    push_long(runtime->stack, (s64) pri_alloc_get_max_ceiling());
+#else
     push_long(runtime->stack, runtime->jvm->max_heap_size);
+#endif
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
@@ -790,20 +814,20 @@ s32 java_lang_String_replace0(Runtime *runtime, JClass *clazz) {
 
     s32 count = jstring_get_count(base, runtime);
     s32 offset = jstring_get_offset(base, runtime);
-    u16 *value = (u16 *) jstring_get_value_array(base, runtime)->arr_body;
+    u16 *value = (u16 *) jarray_body(jstring_get_value_array(base, runtime));
 
     s32 src_count = jstring_get_count(src, runtime);
     s32 dst_count = jstring_get_count(dst, runtime);
     if (count == 0 || src == NULL || dst == NULL || src_count == 0) {
         Instance *jchar_arr = jarray_create_by_type_index(runtime, count, DATATYPE_JCHAR);
-        memcpy((c8 *) jchar_arr->arr_body, (c8 *) &value[offset], count * sizeof(u16));
+        if (!jchar_arr) return exception_throw_out_of_memory(runtime);
+        memcpy((c8 *) jarray_body(jchar_arr), (c8 *) &value[offset], count * sizeof(u16));
         push_ref(stack, jchar_arr);
     } else {
-
         s32 src_offset = jstring_get_offset(src, runtime);
-        u16 *src_value = (u16 *) jstring_get_value_array(src, runtime)->arr_body;
+        u16 *src_value = (u16 *) jarray_body(jstring_get_value_array(src, runtime));
         s32 dst_offset = jstring_get_offset(dst, runtime);
-        u16 *dst_value = (u16 *) jstring_get_value_array(dst, runtime)->arr_body;
+        u16 *dst_value = (u16 *) jarray_body(jstring_get_value_array(dst, runtime));
 
         ByteBuf *sb = bytebuf_create(count);
         s32 i, j;
@@ -832,7 +856,11 @@ s32 java_lang_String_replace0(Runtime *runtime, JClass *clazz) {
         }
         s32 jchar_count = sb->wp / 2;
         Instance *jchar_arr = jarray_create_by_type_index(runtime, jchar_count, DATATYPE_JCHAR);
-        bytebuf_read_batch(sb, (c8 *) jchar_arr->arr_body, sb->wp);
+        if (!jchar_arr) {
+            bytebuf_destroy(sb);
+            return exception_throw_out_of_memory(runtime);
+        }
+        bytebuf_read_batch(sb, (c8 *) jarray_body(jchar_arr), sb->wp);
         bytebuf_destroy(sb);
         push_ref(stack, jchar_arr);
     }
@@ -855,6 +883,36 @@ s32 java_lang_String_charAt0(Runtime *runtime, JClass *clazz) {
     jvm_printf("java_lang_String_charAt ch = %d\n", ch);
 #endif
     push_int(stack, ch);
+    return 0;
+}
+
+s32 java_lang_String_hashCode(Runtime *runtime, JClass *clazz) {
+    RuntimeStack *stack = runtime->stack;
+    Instance *jstr = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    ShortCut *shortcut = &runtime->jvm->shortcut;
+    c8 *hash_ptr = getInstanceFieldPtr(jstr, shortcut->string_hash);
+    s32 hash = getFieldInt(hash_ptr);
+
+    if (hash == 0) {
+        Instance *value = getFieldRefer(getInstanceFieldPtr(jstr, shortcut->string_value));
+        if (jarray_length(value) > 0) {
+            s32 offset = getFieldInt(getInstanceFieldPtr(jstr, shortcut->string_offset));
+            s32 count = getFieldInt(getInstanceFieldPtr(jstr, shortcut->string_count));
+            u16 *chars = (u16 *) jarray_body(value);
+            u32 hash_bits = 0;
+            s32 i;
+
+            for (i = 0; i < count; i++) {
+                hash_bits = hash_bits * 31u + chars[offset + i];
+            }
+            /* Java int arithmetic wraps modulo 2^32; unsigned C arithmetic
+             * gives the same bits without signed-overflow undefined behavior. */
+            memcpy(&hash, &hash_bits, sizeof(hash));
+            setFieldInt(hash_ptr, hash);
+        }
+    }
+
+    push_int(stack, hash);
     return 0;
 }
 
@@ -941,16 +999,18 @@ s32 java_lang_StringBuilder_append(Runtime *runtime, JClass *clazz) {
             s32 soffset = getFieldInt(getInstanceFieldPtr(jstr, jvm_runtime_cache->string_offset));
             Instance *svalue = getFieldRefer(getInstanceFieldPtr(jstr, jvm_runtime_cache->string_value));
             s32 bytes = DATA_TYPE_BYTES[DATATYPE_JCHAR];
-            if (bvalue->arr_length - bcount < scount) {//need expand stringbuilder
+            if (jarray_length(bvalue) - bcount < scount) {
+                //need expand stringbuilder
                 s32 n_count = bcount + scount + 1;
                 n_count = n_count > bcount * 2 ? n_count : bcount * 2;
                 Instance *b_new_v = jarray_create_by_type_index(runtime, n_count, DATATYPE_JCHAR);
-                memcpy(b_new_v->arr_body, bvalue->arr_body, bcount * bytes);
+                if (!b_new_v) return exception_throw_out_of_memory(runtime);
+                memcpy(jarray_body(b_new_v), jarray_body(bvalue), bcount * bytes);
                 setFieldRefer(ptr_bvalue, b_new_v);
                 bvalue = b_new_v;
             }
-            c8 *b_body = bvalue->arr_body + (bcount * bytes);
-            c8 *s_body = svalue->arr_body + (soffset * bytes);
+            c8 *b_body = jarray_body(bvalue) + (bcount * bytes);
+            c8 *s_body = jarray_body(svalue) + (soffset * bytes);
             memcpy(b_body, s_body, scount * bytes);
             setFieldInt(ptr_bcount, bcount + scount);
         }
@@ -978,19 +1038,40 @@ s32 java_lang_System_arraycopy(Runtime *runtime, JClass *clazz) {
         Instance *exception = exception_create(JVM_EXCEPTION_NULLPOINTER, runtime);
         push_ref(stack, (__refer) exception);
         ret = RUNTIME_STATUS_EXCEPTION;
+    } else if (src->mb.type != MEM_TYPE_ARR || dest->mb.type != MEM_TYPE_ARR) {
+        push_ref(stack, exception_create(JVM_EXCEPTION_ARRAYSTORE, runtime));
+        ret = RUNTIME_STATUS_EXCEPTION;
     } else {
-        s32 bytes = DATA_TYPE_BYTES[src->mb.clazz->mb.arr_type_index];
-        //根据元素宽
-        src_start *= bytes;
-        count *= bytes;
-        dest_start *= bytes;
-        if (src_start + count > src->arr_length * bytes || dest_start + count > dest->arr_length * bytes || count < 0) {
-            Instance *exception = exception_create(JVM_EXCEPTION_ARRAYINDEXOUTOFBOUNDS, runtime);
-            push_ref(stack, (__refer) exception);
+        s32 src_refer = isDataReferByIndex(src->mb.arr_type_index);
+        s32 dest_refer = isDataReferByIndex(dest->mb.arr_type_index);
+        if (src_refer != dest_refer
+            || (!src_refer && src->mb.clazz->component_class != dest->mb.clazz->component_class)) {
+            push_ref(stack, exception_create(JVM_EXCEPTION_ARRAYSTORE, runtime));
             ret = RUNTIME_STATUS_EXCEPTION;
+        } else if (src_start < 0 || dest_start < 0 || count < 0
+                   || (s64) src_start + count > jarray_length(src)
+                   || (s64) dest_start + count > jarray_length(dest)) {
+            push_ref(stack, exception_create(JVM_EXCEPTION_ARRAYINDEXOUTOFBOUNDS, runtime));
+            ret = RUNTIME_STATUS_EXCEPTION;
+        } else if (!src_refer
+                   || assignable_from(dest->mb.clazz->component_class,
+                                      src->mb.clazz->component_class)) {
+            s32 bytes = DATA_TYPE_BYTES[src->mb.arr_type_index];
+            if (count > 0) {
+                memmove(jarray_body(dest) + (dest_start * bytes),
+                        jarray_body(src) + (src_start * bytes), count * bytes);
+            }
         } else {
-            if (src->arr_body && dest->arr_body)
-                memmove(&(dest->arr_body[dest_start]), &(src->arr_body[src_start]), count);
+            s32 i;
+            for (i = 0; i < count; i++) {
+                Instance *value = (__refer) (intptr_t) jarray_get_field(src, src_start + i);
+                if (!jarray_reference_store_check(dest, value)) {
+                    push_ref(stack, exception_create(JVM_EXCEPTION_ARRAYSTORE, runtime));
+                    ret = RUNTIME_STATUS_EXCEPTION;
+                    break;
+                }
+                jarray_set_field(dest, dest_start + i, (s64) (intptr_t) value);
+            }
         }
     }
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -1042,7 +1123,7 @@ extern s32 os_load_lib_and_init(const c8 *libname, Runtime *runtime);
 
 s32 java_lang_System_loadLibrary0(Runtime *runtime, JClass *clazz) {
     Instance *name_arr = localvar_getRefer(runtime->localvar, 0);
-    if (name_arr && name_arr->arr_length) {
+    if (name_arr && jarray_length(name_arr)) {
         Utf8String *lab = utf8_create_c(STR_VM_JAVA_LIBRARY_PATH);
         Utf8String *v = hashtable_get(runtime->jvm->sys_prop, lab);
         Utf8String *paths = utf8_create();
@@ -1065,7 +1146,7 @@ s32 java_lang_System_loadLibrary0(Runtime *runtime, JClass *clazz) {
             } else {
                 break;
             }
-            os_append_libname(libname, name_arr->arr_body);
+            os_append_libname(libname, jarray_body(name_arr));
             s32 ret = os_load_lib_and_init(utf8_cstr(libname), runtime);
             // load success
             if (ret)break;
@@ -1085,8 +1166,8 @@ s32 java_lang_System_loadLibrary0(Runtime *runtime, JClass *clazz) {
 
 s32 java_lang_System_load0(Runtime *runtime, JClass *clazz) {
     Instance *path_arr = localvar_getRefer(runtime->localvar, 0);
-    if (path_arr && path_arr->arr_length) {
-        os_load_lib_and_init(path_arr->arr_body, runtime);
+    if (path_arr && jarray_length(path_arr)) {
+        os_load_lib_and_init(jarray_body(path_arr), runtime);
     }
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -1114,7 +1195,10 @@ s32 java_lang_System_nanotime(Runtime *runtime, JClass *clazz) {
 s32 java_lang_System_identityHashCode(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *tmps = (Instance *) localvar_getRefer(runtime->localvar, 0);
-    push_ref(stack, (__refer) tmps);
+    /* The declared return type is int, not a reference. Match Object.hashCode's
+     * address hash without invoking an overridden Java hashCode method. */
+    u64 address = (u64) (intptr_t) tmps;
+    push_int(stack, (s32) (address ^ (address >> 32)));
 
 #if _JVM_DEBUG_LOG_LEVEL > 5
     invoke_deepth(runtime);
@@ -1210,7 +1294,6 @@ s32 java_lang_Thread_yield(Runtime *runtime, JClass *clazz) {
 }
 
 s32 java_lang_Thread_sleep(Runtime *runtime, JClass *clazz) {
-
     Long2Double l2d;
     l2d.l = localvar_getLong(runtime->localvar, 0);
 #if _JVM_DEBUG_LOG_LEVEL > 5
@@ -1222,16 +1305,14 @@ s32 java_lang_Thread_sleep(Runtime *runtime, JClass *clazz) {
 }
 
 s32 java_lang_Thread_start(Runtime *runtime, JClass *clazz) {
-
     Instance *ins = (Instance *) localvar_getRefer(runtime->localvar, 0);
     Runtime *thrd_rt = jthread_get_stackframe_value(runtime->jvm, ins);
     s32 ret = 0;
-    if (thrd_rt->thrd_info->thread_status != THREAD_STATUS_NEW) {
+    if (thrd_rt && thrd_rt->thrd_info->thread_status != THREAD_STATUS_NEW) {
         Instance *exception = exception_create(JVM_EXCEPTION_ILLEGALTHREADSTATE, runtime);
         push_ref(runtime->stack, exception);
         ret = RUNTIME_STATUS_EXCEPTION;
     } else {
-        thrd_rt->thrd_info->thread_status = THREAD_STATUS_RUNNING;
         jthread_start(ins, runtime);
     }
 
@@ -1305,7 +1386,25 @@ s32 java_lang_Thread_interrupted0(Runtime *runtime, JClass *clazz) {
         push_int(runtime->stack, 0);
     } else {
         Runtime *rt_thread = jthread_get_stackframe_value(runtime->jvm, ins_thread);
-        push_int(runtime->stack, rt_thread->thrd_info->is_interrupt != 0);
+        push_int(runtime->stack, rt_thread && rt_thread->thrd_info->is_interrupt != 0);
+    }
+    return 0;
+}
+
+s32 java_lang_Thread_interruptedClear0(Runtime *runtime, JClass *clazz) {
+    // Thread.interrupted(): reports AND clears the interrupt status (JDK).
+    Instance *ins_thread = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    if (ins_thread == NULL) {
+        push_int(runtime->stack, 0);
+    } else {
+        Runtime *rt_thread = jthread_get_stackframe_value(runtime->jvm, ins_thread);
+        if (rt_thread) {
+            s32 interrupted = rt_thread->thrd_info->is_interrupt != 0;
+            rt_thread->thrd_info->is_interrupt = 0;
+            push_int(runtime->stack, interrupted);
+        } else {
+            push_int(runtime->stack, 0);
+        }
     }
     return 0;
 }
@@ -1332,7 +1431,15 @@ s32 java_lang_Thread_getContextClassLoader0(Runtime *runtime, JClass *clazz) {
     Instance *ins_thread = (Instance *) localvar_getRefer(runtime->localvar, 0);
     Runtime *rt_thread = jthread_get_stackframe_value(runtime->jvm, ins_thread);
     if (rt_thread) {
-        push_ref(stack, rt_thread->thrd_info->context_classloader);
+        Instance *cl = rt_thread->thrd_info->context_classloader;
+        if (!cl) {
+            /* HotSpot defaults an unset context class loader to the SYSTEM
+             * class loader; leaving it NULL breaks delegates that rely on the
+             * TCCL (e.g. janino's ClassLoaderIClassLoader). */
+            s32 ret = execute_method_impl(runtime->jvm->shortcut.launcher_getSystemClassLoader, runtime);
+            if (ret == RUNTIME_STATUS_NORMAL) cl = pop_ref(runtime->stack);
+        }
+        push_ref(stack, cl);
     } else {
         push_ref(stack, NULL);
     }
@@ -1356,14 +1463,13 @@ s32 java_io_PrintStream_printImpl(Runtime *runtime, JClass *clazz) {
     Instance *tmps = NULL;
     tmps = (Instance *) localvar_getRefer(runtime->localvar, 0);
     if (tmps) {
-
         c8 *fieldPtr = jstring_get_value_ptr(tmps, runtime);
         Instance *ptr = (Instance *) getFieldRefer(fieldPtr);
         //jvm_printf("printImpl [%x]\n", arr_body);
-        if (ptr && ptr->arr_body) {
-            u16 *jchar_arr = (u16 *) ptr->arr_body;
+        if (ptr && jarray_length(ptr) > 0) {
+            u16 *jchar_arr = (u16 *) jarray_body(ptr);
             s32 i = 0;
-            for (; i < ptr->arr_length; i++) {
+            for (; i < jarray_length(ptr); i++) {
                 u16 ch = jchar_arr[i];
                 //swap_endian_little_big((u8*)&ch, sizeof(ch));
                 printf("%c", ch);
@@ -1387,13 +1493,13 @@ s32 java_io_Throwable_buildStackElement(Runtime *runtime, JClass *clazz) {
     RuntimeStack *stack = runtime->stack;
     Instance *ins = NULL;
     //can only build current thread stack
-//    Instance *ins_thread = (Instance *) localvar_getRefer(runtime->localvar, 0);
-//    if (ins_thread) {
-//        Runtime *trun = (Runtime *) jthread_get_stackframe_value(runtime->jvm, ins_thread);
-//        if (trun) {
+    //    Instance *ins_thread = (Instance *) localvar_getRefer(runtime->localvar, 0);
+    //    if (ins_thread) {
+    //        Runtime *trun = (Runtime *) jthread_get_stackframe_value(runtime->jvm, ins_thread);
+    //        if (trun) {
     ins = build_stack_element(runtime, getLastSon(runtime));
-//        }
-//    }
+    //        }
+    //    }
     push_ref(stack, ins);
     return 0;
 }
@@ -1405,7 +1511,14 @@ s32 java_lang_System_getNativeProperties(Runtime *runtime, JClass *clazz) {
     s32 size = (s32) sys_prop->entries;
     Utf8String *ustr = utf8_create_c(STR_CLASS_JAVA_LANG_STRING);
     Instance *jarr = jarray_create_by_type_name(runtime, size, ustr, NULL);
-    instance_hold_to_thread(jarr, runtime);
+    if (!jarr) {
+        utf8_destroy(ustr);
+        return exception_throw_out_of_memory(runtime);
+    }
+    if (instance_hold_to_thread(jarr, runtime) != 0) {
+        utf8_destroy(ustr);
+        return exception_throw_out_of_memory(runtime);
+    }
 
     s32 i = 0;
     HashtableIterator hti;
@@ -1422,7 +1535,7 @@ s32 java_lang_System_getNativeProperties(Runtime *runtime, JClass *clazz) {
         jarray_set_field(jarr, i, (intptr_t) jstr);
         i++;
     }
-    push_ref(runtime->stack, jarr);//先放入栈，
+    push_ref(runtime->stack, jarr); //先放入栈，
     instance_release_from_thread(jarr, runtime);
 
     utf8_destroy(ustr);
@@ -1436,87 +1549,89 @@ s32 java_lang_System_getNativeProperties(Runtime *runtime, JClass *clazz) {
 
 
 static java_native_method METHODS_STD_TABLE[] = {
-        {"com/sun/cldc/io/ConsoleOutputStream", "write",                  "(I)V",                                                          com_sun_cldc_io_ConsoleOutputStream_write},
-        {"com/sun/cldc/io/ConsoleInputStream",  "read",                   "()I",                                                           com_sun_cldc_io_ConsoleInputStream_read},
-        {"com/sun/cldc/io/ResourceInputStream", "open",                   "(Ljava/lang/String;)[B",                                        com_sun_cldc_io_ResourceInputStream_open},
-//        {"com/sun/cldc/io/Waiter",              "waitForIO",       "",         com_sun_cldc_io_ResourceInputStream_waitForIO},
-        {"java/lang/Class",                     "forName",                "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", java_lang_Class_forName},
-        {"java/lang/Class",                     "newInstance",            "()Ljava/lang/Object;",                                          java_lang_Class_newInstance},
-        {"java/lang/Class",                     "isInstance",             "(Ljava/lang/Object;)Z",                                         java_lang_Class_isInstance},
-        {"java/lang/Class",                     "isAssignableFrom",       "(Ljava/lang/Class;)Z",                                          java_lang_Class_isAssignableFrom},
-        {"java/lang/Class",                     "isInterface",            "()Z",                                                           java_lang_Class_isInterface},
-        {"java/lang/Class",                     "isArray",                "()Z",                                                           java_lang_Class_isArray},
-        {"java/lang/Class",                     "isPrimitive",            "()Z",                                                           java_lang_Class_isPrimitive},
-        {"java/lang/Class",                     "getName0",               "()Ljava/lang/String;",                                          java_lang_Class_getName0},
-        {"java/lang/Class",                     "getSuperclass",          "()Ljava/lang/Class;",                                           java_lang_Class_getSuperclass},
-        {"java/lang/Class",                     "getInterfaces",          "()[Ljava/lang/Class;",                                          java_lang_Class_getInterfaces},
-        {"java/lang/Class",                     "getPrimitiveClass",      "(Ljava/lang/String;)Ljava/lang/Class;",                         java_lang_Class_getPrimitiveClass},
-        {"java/lang/Class",                     "getComponentType",       "()Ljava/lang/Class;",                                           java_lang_Class_getComponentType},
-        {"java/lang/Double",                    "doubleToLongBits",       "(D)J",                                                          java_lang_Double_doubleToLongBits},
-        {"java/lang/Double",                    "longBitsToDouble",       "(J)D",                                                          java_lang_Double_longBitsToDouble},
-        {"java/lang/Float",                     "floatToIntBits",         "(F)I",                                                          java_lang_Float_floatToIntBits},
-        {"java/lang/Float",                     "intBitsToFloat",         "(I)F",                                                          java_lang_Float_intBitsToFloat},
-        {"java/lang/Math",                      "exp",                    "(D)D",                                                          java_lang_Math_exp},
-        {"java/lang/Math",                      "random",                 "()D",                                                           java_lang_Math_random},
-        {"java/lang/Math",                      "sin",                    "(D)D",                                                          java_lang_Math_sin},
-        {"java/lang/Math",                      "cos",                    "(D)D",                                                          java_lang_Math_cos},
-        {"java/lang/Math",                      "tan",                    "(D)D",                                                          java_lang_Math_tan},
-        {"java/lang/Math",                      "sqrt",                   "(D)D",                                                          java_lang_Math_sqrt},
-        {"java/lang/Math",                      "ceil",                   "(D)D",                                                          java_lang_Math_ceil},
-        {"java/lang/Math",                      "floor",                  "(D)D",                                                          java_lang_Math_floor},
-        {"java/lang/Math",                      "asin",                   "(D)D",                                                          java_lang_Math_asin},
-        {"java/lang/Math",                      "acos",                   "(D)D",                                                          java_lang_Math_acos},
-        {"java/lang/Math",                      "atan",                   "(D)D",                                                          java_lang_Math_atan},
-        {"java/lang/Math",                      "log",                    "(D)D",                                                          java_lang_Math_log},
-        {"java/lang/Math",                      "atan2",                  "(DD)D",                                                         java_lang_Math_atan2},
-        {"java/lang/Math",                      "pow",                    "(DD)D",                                                         java_lang_Math_pow},
-        {"java/lang/Object",                    "clone",                  "()Ljava/lang/Object;",                                          java_lang_Object_clone},
-        {"java/lang/Object",                    "getClass",               "()Ljava/lang/Class;",                                           java_lang_Object_getClass},
-        {"java/lang/Object",                    "hashCode",               "()I",                                                           java_lang_Object_hashCode},
-        {"java/lang/Object",                    "notify",                 "()V",                                                           java_lang_Object_notify},
-        {"java/lang/Object",                    "notifyAll",              "()V",                                                           java_lang_Object_notifyAll},
-        {"java/lang/Object",                    "wait",                   "(J)V",                                                          java_lang_Object_wait},
-        {"java/lang/Runtime",                   "exitInternal",           "(I)V",                                                          java_lang_Runtime_exitInternal},
-        {"java/lang/Runtime",                   "freeMemory",             "()J",                                                           java_lang_Runtime_freeMemory},
-        {"java/lang/Runtime",                   "totalMemory",            "()J",                                                           java_lang_Runtime_totalMemory},
-        {"java/lang/Runtime",                   "gc",                     "()V",                                                           java_lang_Runtime_gc},
-        {"java/lang/Runtime",                   "addShutdownHook",        "(Ljava/lang/Thread;)V",                                         java_lang_Runtime_addShutdownHook},
-        {"java/lang/Runtime",                   "exec",                   "([Ljava/lang/String;[J)V",                                      java_lang_Runtime_exec},
-        {"java/lang/Runtime",                   "waitFor",                "(JJ)I",                                                         java_lang_Runtime_waitFor},
-        {"java/lang/Runtime",                   "kill",                   "(J)V",                                                          java_lang_Runtime_kill},
-        {"java/lang/Runtime",                   "maxMemory",              "()J",                                                           java_lang_Runtime_maxMemory},
-        {"java/lang/String",                    "charAt0",                "(I)C",                                                          java_lang_String_charAt0},
-        {"java/lang/String",                    "replace0",               "(Ljava/lang/String;Ljava/lang/String;)[C",                      java_lang_String_replace0},
-        {"java/lang/String",                    "equals",                 "(Ljava/lang/Object;)Z",                                         java_lang_String_equals},
-        {"java/lang/String",                    "indexOf",                "(I)I",                                                          java_lang_String_indexOf},
-        {"java/lang/String",                    "indexOf",                "(II)I",                                                         java_lang_String_indexOfFrom},
-        {"java/lang/String",                    "intern0",                "()Ljava/lang/String;",                                          java_lang_String_intern0},
-        {"java/lang/StringBuilder",             "append",                 "(Ljava/lang/String;)Ljava/lang/StringBuilder;",                 java_lang_StringBuilder_append},
-        {"java/lang/System",                    "arraycopy",              "(Ljava/lang/Object;ILjava/lang/Object;II)V",                    java_lang_System_arraycopy},
-        {"java/lang/System",                    "doubleToString",         "(D)Ljava/lang/String;",                                         java_lang_System_doubleToString},
-        {"java/lang/System",                    "currentTimeMillis",      "()J",                                                           java_lang_System_currentTimeMillis},
-        {"java/lang/System",                    "loadLibrary0",           "([B)V",                                                         java_lang_System_loadLibrary0},
-        {"java/lang/System",                    "load0",                  "([B)V",                                                         java_lang_System_load0},
-        {"java/lang/System",                    "nanoTime",               "()J",                                                           java_lang_System_nanotime},
-        {"java/lang/System",                    "identityHashCode",       "(Ljava/lang/Object;)I",                                         java_lang_System_identityHashCode},
-        {"java/lang/System",                    "getProperty0",           "(Ljava/lang/String;)Ljava/lang/String;",                        java_lang_System_getProperty0},
-        {"java/lang/System",                    "setProperty0",           "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",      java_lang_System_setProperty0},
-        {"java/lang/Thread",                    "currentThread",          "()Ljava/lang/Thread;",                                          java_lang_Thread_currentThread},
-        {"java/lang/Thread",                    "createStackFrame",       "()J",                                                           java_lang_Thread_createStackFrame},
-        {"java/lang/Thread",                    "yield",                  "()V",                                                           java_lang_Thread_yield},
-        {"java/lang/Thread",                    "sleep",                  "(J)V",                                                          java_lang_Thread_sleep},
-        {"java/lang/Thread",                    "start",                  "()V",                                                           java_lang_Thread_start},
-        {"java/lang/Thread",                    "isAlive",                "()Z",                                                           java_lang_Thread_isAlive},
-        {"java/lang/Thread",                    "activeCount",            "()I",                                                           java_lang_Thread_activeCount},
-        {"java/lang/Thread",                    "setPriority0",           "(I)V",                                                          java_lang_Thread_setPriority0},
-        {"java/lang/Thread",                    "interrupt0",             "(Ljava/lang/Thread;)V",                                         java_lang_Thread_interrupt0},
-        {"java/lang/Thread",                    "interrupted0",           "(Ljava/lang/Thread;)Z",                                         java_lang_Thread_interrupted0},
-        {"java/lang/Thread",                    "setContextClassLoader0", "(Ljava/lang/ClassLoader;)V",                                    java_lang_Thread_setContextClassLoader0},
-        {"java/lang/Thread",                    "getContextClassLoader0", "()Ljava/lang/ClassLoader;",                                     java_lang_Thread_getContextClassLoader0},
-        {"java/lang/Throwable",                 "printStackTrace0",       "",                                                              java_io_Throwable_printStackTrace0},
-        {"java/lang/Throwable",                 "buildStackElement",      "(Ljava/lang/Thread;)Ljava/lang/StackTraceElement;",             java_io_Throwable_buildStackElement},
-        {"java/io/PrintStream",                 "printImpl",              "(Ljava/lang/String;)V",                                         java_io_PrintStream_printImpl},
-        {"java/lang/System",                    "getNativeProperties",    "()[Ljava/lang/String;",                                         java_lang_System_getNativeProperties},
+    {"com/sun/cldc/io/ConsoleOutputStream", "write", "(I)V", com_sun_cldc_io_ConsoleOutputStream_write},
+    {"com/sun/cldc/io/ConsoleInputStream", "read", "()I", com_sun_cldc_io_ConsoleInputStream_read},
+    {"com/sun/cldc/io/ResourceInputStream", "open", "(Ljava/lang/String;)[B", com_sun_cldc_io_ResourceInputStream_open},
+    //        {"com/sun/cldc/io/Waiter",              "waitForIO",       "",         com_sun_cldc_io_ResourceInputStream_waitForIO},
+    {"java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", java_lang_Class_forName},
+    {"java/lang/Class", "newInstance", "()Ljava/lang/Object;", java_lang_Class_newInstance},
+    {"java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", java_lang_Class_isInstance},
+    {"java/lang/Class", "isAssignableFrom", "(Ljava/lang/Class;)Z", java_lang_Class_isAssignableFrom},
+    {"java/lang/Class", "isInterface", "()Z", java_lang_Class_isInterface},
+    {"java/lang/Class", "isArray", "()Z", java_lang_Class_isArray},
+    {"java/lang/Class", "isPrimitive", "()Z", java_lang_Class_isPrimitive},
+    {"java/lang/Class", "getName0", "()Ljava/lang/String;", java_lang_Class_getName0},
+    {"java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", java_lang_Class_getSuperclass},
+    {"java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", java_lang_Class_getInterfaces},
+    {"java/lang/Class", "getPrimitiveClass", "(Ljava/lang/String;)Ljava/lang/Class;", java_lang_Class_getPrimitiveClass},
+    {"java/lang/Class", "getComponentType", "()Ljava/lang/Class;", java_lang_Class_getComponentType},
+    {"java/lang/Double", "doubleToLongBits", "(D)J", java_lang_Double_doubleToLongBits},
+    {"java/lang/Double", "longBitsToDouble", "(J)D", java_lang_Double_longBitsToDouble},
+    {"java/lang/Float", "floatToIntBits", "(F)I", java_lang_Float_floatToIntBits},
+    {"java/lang/Float", "intBitsToFloat", "(I)F", java_lang_Float_intBitsToFloat},
+    {"java/lang/Math", "exp", "(D)D", java_lang_Math_exp},
+    {"java/lang/Math", "random", "()D", java_lang_Math_random},
+    {"java/lang/Math", "sin", "(D)D", java_lang_Math_sin},
+    {"java/lang/Math", "cos", "(D)D", java_lang_Math_cos},
+    {"java/lang/Math", "tan", "(D)D", java_lang_Math_tan},
+    {"java/lang/Math", "sqrt", "(D)D", java_lang_Math_sqrt},
+    {"java/lang/Math", "ceil", "(D)D", java_lang_Math_ceil},
+    {"java/lang/Math", "floor", "(D)D", java_lang_Math_floor},
+    {"java/lang/Math", "asin", "(D)D", java_lang_Math_asin},
+    {"java/lang/Math", "acos", "(D)D", java_lang_Math_acos},
+    {"java/lang/Math", "atan", "(D)D", java_lang_Math_atan},
+    {"java/lang/Math", "log", "(D)D", java_lang_Math_log},
+    {"java/lang/Math", "atan2", "(DD)D", java_lang_Math_atan2},
+    {"java/lang/Math", "pow", "(DD)D", java_lang_Math_pow},
+    {"java/lang/Object", "clone", "()Ljava/lang/Object;", java_lang_Object_clone},
+    {"java/lang/Object", "getClass", "()Ljava/lang/Class;", java_lang_Object_getClass},
+    {"java/lang/Object", "hashCode", "()I", java_lang_Object_hashCode},
+    {"java/lang/Object", "notify", "()V", java_lang_Object_notify},
+    {"java/lang/Object", "notifyAll", "()V", java_lang_Object_notifyAll},
+    {"java/lang/Object", "wait", "(J)V", java_lang_Object_wait},
+    {"java/lang/Runtime", "exitInternal", "(I)V", java_lang_Runtime_exitInternal},
+    {"java/lang/Runtime", "freeMemory", "()J", java_lang_Runtime_freeMemory},
+    {"java/lang/Runtime", "totalMemory", "()J", java_lang_Runtime_totalMemory},
+    {"java/lang/Runtime", "gc", "()V", java_lang_Runtime_gc},
+    {"java/lang/Runtime", "addShutdownHook", "(Ljava/lang/Thread;)V", java_lang_Runtime_addShutdownHook},
+    {"java/lang/Runtime", "exec", "([Ljava/lang/String;[J)V", java_lang_Runtime_exec},
+    {"java/lang/Runtime", "waitFor", "(JJ)I", java_lang_Runtime_waitFor},
+    {"java/lang/Runtime", "kill", "(J)V", java_lang_Runtime_kill},
+    {"java/lang/Runtime", "maxMemory", "()J", java_lang_Runtime_maxMemory},
+    {"java/lang/String", "charAt0", "(I)C", java_lang_String_charAt0},
+    {"java/lang/String", "hashCode", "()I", java_lang_String_hashCode},
+    {"java/lang/String", "replace0", "(Ljava/lang/String;Ljava/lang/String;)[C", java_lang_String_replace0},
+    {"java/lang/String", "equals", "(Ljava/lang/Object;)Z", java_lang_String_equals},
+    {"java/lang/String", "indexOf", "(I)I", java_lang_String_indexOf},
+    {"java/lang/String", "indexOf", "(II)I", java_lang_String_indexOfFrom},
+    {"java/lang/String", "intern0", "()Ljava/lang/String;", java_lang_String_intern0},
+    {"java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", java_lang_StringBuilder_append},
+    {"java/lang/System", "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", java_lang_System_arraycopy},
+    {"java/lang/System", "doubleToString", "(D)Ljava/lang/String;", java_lang_System_doubleToString},
+    {"java/lang/System", "currentTimeMillis", "()J", java_lang_System_currentTimeMillis},
+    {"java/lang/System", "loadLibrary0", "([B)V", java_lang_System_loadLibrary0},
+    {"java/lang/System", "load0", "([B)V", java_lang_System_load0},
+    {"java/lang/System", "nanoTime", "()J", java_lang_System_nanotime},
+    {"java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", java_lang_System_identityHashCode},
+    {"java/lang/System", "getProperty0", "(Ljava/lang/String;)Ljava/lang/String;", java_lang_System_getProperty0},
+    {"java/lang/System", "setProperty0", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", java_lang_System_setProperty0},
+    {"java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", java_lang_Thread_currentThread},
+    {"java/lang/Thread", "createStackFrame", "()J", java_lang_Thread_createStackFrame},
+    {"java/lang/Thread", "yield", "()V", java_lang_Thread_yield},
+    {"java/lang/Thread", "sleep", "(J)V", java_lang_Thread_sleep},
+    {"java/lang/Thread", "start", "()V", java_lang_Thread_start},
+    {"java/lang/Thread", "isAlive", "()Z", java_lang_Thread_isAlive},
+    {"java/lang/Thread", "activeCount", "()I", java_lang_Thread_activeCount},
+    {"java/lang/Thread", "setPriority0", "(I)V", java_lang_Thread_setPriority0},
+    {"java/lang/Thread", "interrupt0", "(Ljava/lang/Thread;)V", java_lang_Thread_interrupt0},
+    {"java/lang/Thread", "interrupted0", "(Ljava/lang/Thread;)Z", java_lang_Thread_interrupted0},
+    {"java/lang/Thread", "interruptedClear0", "(Ljava/lang/Thread;)Z", java_lang_Thread_interruptedClear0},
+    {"java/lang/Thread", "setContextClassLoader0", "(Ljava/lang/ClassLoader;)V", java_lang_Thread_setContextClassLoader0},
+    {"java/lang/Thread", "getContextClassLoader0", "()Ljava/lang/ClassLoader;", java_lang_Thread_getContextClassLoader0},
+    {"java/lang/Throwable", "printStackTrace0", "", java_io_Throwable_printStackTrace0},
+    {"java/lang/Throwable", "buildStackElement", "(Ljava/lang/Thread;)Ljava/lang/StackTraceElement;", java_io_Throwable_buildStackElement},
+    {"java/io/PrintStream", "printImpl", "(Ljava/lang/String;)V", java_io_PrintStream_printImpl},
+    {"java/lang/System", "getNativeProperties", "()[Ljava/lang/String;", java_lang_System_getNativeProperties},
 };
 
 

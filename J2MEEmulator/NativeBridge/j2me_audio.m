@@ -220,8 +220,8 @@ static s32 n_audioCreatePlayer(Runtime *runtime, JClass *clazz) {
 
     ensureAudioSession();
 
-    s32 length = arr->arr_length;
-    NSData *data = [NSData dataWithBytes:arr->arr_body length:length];
+    s32 length = jarray_length(arr);
+    NSData *data = [NSData dataWithBytes:jarray_body(arr) length:length];
 
     NSError *error = nil;
     AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithData:data error:&error];
@@ -336,8 +336,8 @@ static s32 n_audioCreateMidiPlayer(Runtime *runtime, JClass *clazz) {
 
     ensureAudioSession();
 
-    s32 length = arr->arr_length;
-    NSData *data = [NSData dataWithBytes:arr->arr_body length:length];
+    s32 length = jarray_length(arr);
+    NSData *data = [NSData dataWithBytes:jarray_body(arr) length:length];
     NSURL *sfURL = getSoundFontURL();
 
     NSError *error = nil;

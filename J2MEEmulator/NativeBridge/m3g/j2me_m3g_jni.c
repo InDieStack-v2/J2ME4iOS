@@ -64,7 +64,7 @@ static const char *jsr184Exception(M3Genum errorCode) {
 /* Validate array: check non-null and minimum length */
 static M3Gbool m3g_validateArray(Instance *arr, M3Gsizei minLen) {
     if (arr == NULL) return M3G_FALSE;
-    if (arr->arr_length < minLen) return M3G_FALSE;
+    if (jarray_length(arr) < minLen) return M3G_FALSE;
     return M3G_TRUE;
 }
 
@@ -545,7 +545,7 @@ static s32 n_Camera_setGeneric(Runtime *runtime, JClass *clazz) {
     jbyte* elems = NULL;
     if (aTransform)
     {
-        elems = aTransform ? (s8 *)aTransform->arr_body : NULL;
+        elems = aTransform ? (s8 *)jarray_body(aTransform) : NULL;
         if (elems == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -564,7 +564,7 @@ static s32 n_Camera_getProjectionAsParams(Runtime *runtime, JClass *clazz) {
 
     jfloat* elems = NULL;
 
-    if (aParams && (aParams ? aParams->arr_length : 0) < 4)
+    if (aParams && (aParams ? jarray_length(aParams) : 0) < 4)
     {
         push_int(runtime->stack, (s32)(0));
         return RUNTIME_STATUS_NORMAL;
@@ -572,7 +572,7 @@ static s32 n_Camera_getProjectionAsParams(Runtime *runtime, JClass *clazz) {
     elems = NULL;
     if (aParams)
     {
-        elems = aParams ? (f32 *)aParams->arr_body : NULL;
+        elems = aParams ? (f32 *)jarray_body(aParams) : NULL;
         if (elems == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -622,7 +622,7 @@ static s32 n_Camera_getProjectionAsTransform(Runtime *runtime, JClass *clazz) {
     jbyte* elems = NULL;
     if (aTransform)
     {
-        elems = aTransform ? (s8 *)aTransform->arr_body : NULL;
+        elems = aTransform ? (s8 *)jarray_body(aTransform) : NULL;
         if (elems == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -1112,7 +1112,7 @@ static s32 n_Graphics3D_setCamera(Runtime *runtime, JClass *clazz) {
     M3GMatrix *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (M3GMatrix *)aTransform->arr_body : NULL;
+        transform = aTransform ? (M3GMatrix *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -1168,7 +1168,7 @@ static s32 n_Graphics3D_render(Runtime *runtime, JClass *clazz) {
     M3GMatrix *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (M3GMatrix *)aTransform->arr_body : NULL;
+        transform = aTransform ? (M3GMatrix *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -1248,7 +1248,7 @@ static s32 n_Graphics3D_addLight(Runtime *runtime, JClass *clazz) {
     M3GMatrix *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (M3GMatrix *)aTransform->arr_body : NULL;
+        transform = aTransform ? (M3GMatrix *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -1314,7 +1314,7 @@ static s32 n_Graphics3D_setLight(Runtime *runtime, JClass *clazz) {
     M3GMatrix *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (M3GMatrix *)aTransform->arr_body : NULL;
+        transform = aTransform ? (M3GMatrix *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -1339,7 +1339,7 @@ static s32 n_Graphics3D_renderNode(Runtime *runtime, JClass *clazz) {
     M3GMatrix *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (M3GMatrix *)aTransform->arr_body : NULL;
+        transform = aTransform ? (M3GMatrix *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -1367,7 +1367,7 @@ static s32 n_Graphics3D_getViewTransform(Runtime *runtime, JClass *clazz) {
     M3GMatrix *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (M3GMatrix *)aTransform->arr_body : NULL;
+        transform = aTransform ? (M3GMatrix *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -1404,7 +1404,7 @@ static s32 n_Graphics3D_getLightTransform(Runtime *runtime, JClass *clazz) {
     M3GMatrix *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (M3GMatrix *)aTransform->arr_body : NULL;
+        transform = aTransform ? (M3GMatrix *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -1567,7 +1567,7 @@ static s32 n_Group_pick2D(Runtime *runtime, JClass *clazz) {
     jfloat* elems = NULL;
     if (aResult)
     {
-        elems = aResult ? (f32 *)aResult->arr_body : NULL;
+        elems = aResult ? (f32 *)jarray_body(aResult) : NULL;
         if (elems == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -1603,7 +1603,7 @@ static s32 n_Group_pick3D(Runtime *runtime, JClass *clazz) {
     jfloat* rayElems = NULL;
     if (aRay)
     {
-        rayElems = aRay ? (f32 *)aRay->arr_body : NULL;
+        rayElems = aRay ? (f32 *)jarray_body(aRay) : NULL;
         if (rayElems == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -1614,7 +1614,7 @@ static s32 n_Group_pick3D(Runtime *runtime, JClass *clazz) {
     jfloat* resultElems = NULL;
     if (aResult)
     {
-        resultElems = aResult ? (f32 *)aResult->arr_body : NULL;
+        resultElems = aResult ? (f32 *)jarray_body(aResult) : NULL;
         if (resultElems == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -1661,13 +1661,13 @@ static s32 n_Image2D_set(Runtime *runtime, JClass *clazz) {
     jbyte* imageArray = NULL;
     if (aImageArray)
     {
-        imageArray = aImageArray ? (s8 *)aImageArray->arr_body : NULL;
+        imageArray = aImageArray ? (s8 *)jarray_body(aImageArray) : NULL;
         if (imageArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
-    m3gSetSubImage((M3GImage)aHImage2D, aX, aY, aWidth, aHeight, aImageArray ? (aImageArray ? aImageArray->arr_length : 0) : 0, imageArray);
+    m3gSetSubImage((M3GImage)aHImage2D, aX, aY, aWidth, aHeight, aImageArray ? (aImageArray ? jarray_length(aImageArray) : 0) : 0, imageArray);
 
     if (imageArray)
     {
@@ -1706,7 +1706,7 @@ static s32 n_Image2D_ctorSizePixelsPalette(Runtime *runtime, JClass *clazz) {
             push_long(runtime->stack, (s64)(0));
             return RUNTIME_STATUS_NORMAL;
         }
-        int paletteLen = (aPalette ? aPalette->arr_length : 0);
+        int paletteLen = (aPalette ? jarray_length(aPalette) : 0);
         if ((paletteLen < 256 *(unsigned)bpp) &&
                 (paletteLen % (unsigned)bpp != 0))
         {
@@ -1730,7 +1730,7 @@ static s32 n_Image2D_ctorSizePixelsPalette(Runtime *runtime, JClass *clazz) {
                     numEntries = 256;
                 }
 
-                jbyte* image = aImage ? (jbyte*)aImage->arr_body : NULL;
+                jbyte* image = aImage ? (jbyte*)jarray_body(aImage) : NULL;
                 if (image == NULL)
                 {
                     push_long(runtime->stack, (s64)(0));
@@ -1739,7 +1739,7 @@ static s32 n_Image2D_ctorSizePixelsPalette(Runtime *runtime, JClass *clazz) {
 
                 m3gSetImage(hImg, image);
 
-                palette = aPalette ? (s8 *)aPalette->arr_body : NULL;
+                palette = aPalette ? (s8 *)jarray_body(aPalette) : NULL;
                 if (palette == NULL)
                 {
                     if (image)
@@ -1836,7 +1836,7 @@ static s32 n_Image2D_ctorSizePixels(Runtime *runtime, JClass *clazz) {
             jbyte* imageScanline = (jbyte*)malloc(aWidth * bpp);
             for (int i=0; i < aHeight; i++)
             {
-                if (aImage) memcpy(imageScanline, (s8*)aImage->arr_body + (aWidth * i * bpp), aWidth * bpp);
+                if (aImage) memcpy(imageScanline, (s8*)jarray_body(aImage) + (aWidth * i * bpp), aWidth * bpp);
                 m3gSetSubImage(hImg, 0, i, aWidth, 1, aWidth * bpp, imageScanline);
             }
             m3gCommitImage(hImg);
@@ -1898,14 +1898,14 @@ static s32 n_KeyframeSequence_setKeyframe(Runtime *runtime, JClass *clazz) {
     jfloat* elems = NULL;
     if (aValue)
     {
-        elems = aValue ? (f32 *)aValue->arr_body : NULL;
+        elems = aValue ? (f32 *)jarray_body(aValue) : NULL;
         if (elems == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
 
-    s32 length = aValue ? (aValue ? aValue->arr_length : 0) : 0;
+    s32 length = aValue ? (aValue ? jarray_length(aValue) : 0) : 0;
 
     m3gSetKeyframe((M3GKeyframeSequence)aHandle,
                    aIndex,
@@ -2000,7 +2000,7 @@ static s32 n_KeyframeSequence_getKeyframe(Runtime *runtime, JClass *clazz) {
     jfloat* elems = NULL;
     if (aValue)
     {
-        elems = aValue ? (f32 *)aValue->arr_body : NULL;
+        elems = aValue ? (f32 *)jarray_body(aValue) : NULL;
         if (elems == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -2008,7 +2008,7 @@ static s32 n_KeyframeSequence_getKeyframe(Runtime *runtime, JClass *clazz) {
         }
     }
 
-    s32 length = aValue ? (aValue ? aValue->arr_length : 0) : 0;
+    s32 length = aValue ? (aValue ? jarray_length(aValue) : 0) : 0;
 
     if ((length < m3gGetComponentCount((M3GKeyframeSequence)aHandle)) &&
             (aValue != NULL))
@@ -2205,20 +2205,20 @@ static s32 n_Loader_inflate(Runtime *runtime, JClass *clazz) {
 
     M3Guint result;
 
-    M3Gubyte * compressedData = aCompressed ? (M3Gubyte *)aCompressed->arr_body : NULL;
+    M3Gubyte * compressedData = aCompressed ? (M3Gubyte *)jarray_body(aCompressed) : NULL;
     if (compressedData == NULL)
     {
         push_int(runtime->stack, (s32)(0));
         return RUNTIME_STATUS_NORMAL;
     }
-    M3Gint compressedLength = (aCompressed ? aCompressed->arr_length : 0);
-    M3Gubyte * inflatedData = aInflated ? (M3Gubyte *)aInflated->arr_body : NULL;
+    M3Gint compressedLength = (aCompressed ? jarray_length(aCompressed) : 0);
+    M3Gubyte * inflatedData = aInflated ? (M3Gubyte *)jarray_body(aInflated) : NULL;
     if (inflatedData == NULL)
     {
         push_int(runtime->stack, (s32)(0));
         return RUNTIME_STATUS_NORMAL;
     }
-    M3Gint inflatedLength = (aInflated ? aInflated->arr_length : 0);
+    M3Gint inflatedLength = (aInflated ? jarray_length(aInflated) : 0);
 
     if (m3gSymbianInflateBlock1(compressedLength, compressedData,
                                 inflatedLength, inflatedData))
@@ -2260,14 +2260,14 @@ static s32 n_Loader_decodeData(Runtime *runtime, JClass *clazz) {
     Instance *aDataArray = (Instance *)localvar_getRefer(lv, 3);
 
     /* null array is never passed */
-    M3Gubyte * data = aDataArray ? (M3Gubyte *)aDataArray->arr_body : NULL;
+    M3Gubyte * data = aDataArray ? (M3Gubyte *)jarray_body(aDataArray) : NULL;
     if (data == NULL)
     {
         push_int(runtime->stack, (s32)(0));
         return RUNTIME_STATUS_NORMAL;
     }
 
-    M3Gint bytes = (aDataArray ? aDataArray->arr_length : 0);
+    M3Gint bytes = (aDataArray ? jarray_length(aDataArray) : 0);
     M3GLoader loader = (M3GLoader)aLoader;
 
     jint retVal = m3gDecodeData(loader, bytes, data + aOffset);
@@ -2289,7 +2289,7 @@ static s32 n_Loader_getLoadedObjects(Runtime *runtime, JClass *clazz) {
     M3Gulong *objects = NULL;
     if (aObjectArray)
     {
-        objects = aObjectArray ? (M3Gulong *)aObjectArray->arr_body : NULL;
+        objects = aObjectArray ? (M3Gulong *)jarray_body(aObjectArray) : NULL;
         if (objects == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -2316,13 +2316,13 @@ static s32 n_Loader_setExternalReferences(Runtime *runtime, JClass *clazz) {
     Instance *aObjectArray = (Instance *)localvar_getRefer(lv, 2);
 
     /* null array is never passed */
-    M3Gulong * xRefs = aObjectArray ? (M3Gulong *)aObjectArray->arr_body : NULL;
+    M3Gulong * xRefs = aObjectArray ? (M3Gulong *)jarray_body(aObjectArray) : NULL;
     if (xRefs == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    M3Gint numXRefs = (aObjectArray ? aObjectArray->arr_length : 0);
+    M3Gint numXRefs = (aObjectArray ? jarray_length(aObjectArray) : 0);
     M3GLoader loader = (M3GLoader)aLoader;
 
     m3gImportObjects(loader, numXRefs, xRefs);
@@ -2338,7 +2338,7 @@ static s32 n_Loader_getObjectsWithUserParameters(Runtime *runtime, JClass *clazz
     M3Gulong *objects = NULL;
     if (aObjectArray)
     {
-        objects = aObjectArray ? (M3Gulong *)aObjectArray->arr_body : NULL;
+        objects = aObjectArray ? (M3Gulong *)jarray_body(aObjectArray) : NULL;
         if (objects == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -2381,7 +2381,7 @@ static s32 n_Loader_getUserParameter(Runtime *runtime, JClass *clazz) {
     M3Gbyte *data = NULL;
     if (aDataArray)
     {
-        data = aDataArray ? (s8 *)aDataArray->arr_body : NULL;
+        data = aDataArray ? (s8 *)jarray_body(aDataArray) : NULL;
         if (data == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -2507,15 +2507,15 @@ static s32 n_Mesh_ctor(Runtime *runtime, JClass *clazz) {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    int trianglesLen = (aHTriangles ? aHTriangles->arr_length : 0);
-    int appearancesLen = aHAppearances ? (aHAppearances ? aHAppearances->arr_length : 0) : 0;
+    int trianglesLen = (aHTriangles ? jarray_length(aHTriangles) : 0);
+    int appearancesLen = aHAppearances ? (aHAppearances ? jarray_length(aHAppearances) : 0) : 0;
     if (trianglesLen == 0 || (aHAppearances != NULL && appearancesLen < trianglesLen))
     {
         push_long(runtime->stack, (s64)(0));
         return RUNTIME_STATUS_NORMAL;
     }
 
-    jlong* triangle = aHTriangles ? (jlong*)aHTriangles->arr_body : NULL;
+    jlong* triangle = aHTriangles ? (jlong*)jarray_body(aHTriangles) : NULL;
     if (triangle == NULL)
     {
         push_long(runtime->stack, (s64)(0));
@@ -2525,7 +2525,7 @@ static s32 n_Mesh_ctor(Runtime *runtime, JClass *clazz) {
     jlong* appearance = NULL;
     if (aHAppearances)
     {
-        appearance = aHAppearances ? (s64 *)aHAppearances->arr_body : NULL;
+        appearance = aHAppearances ? (s64 *)jarray_body(aHAppearances) : NULL;
         if (appearance == NULL)
         {
 
@@ -2590,13 +2590,13 @@ static s32 n_MorphingMesh_setWeights(Runtime *runtime, JClass *clazz) {
 
     if (aWeightArray != NULL)
     {
-        jfloat* weightArray = aWeightArray ? (jfloat*)aWeightArray->arr_body : NULL;
+        jfloat* weightArray = aWeightArray ? (jfloat*)jarray_body(aWeightArray) : NULL;
         if (weightArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
 
-        m3gSetWeights((M3GMorphingMesh)aHandle, (M3Gfloat *)weightArray, (aWeightArray ? aWeightArray->arr_length : 0));
+        m3gSetWeights((M3GMorphingMesh)aHandle, (M3Gfloat *)weightArray, (aWeightArray ? jarray_length(aWeightArray) : 0));
 
         if (weightArray)
         {
@@ -2626,13 +2626,13 @@ static s32 n_MorphingMesh_getWeights(Runtime *runtime, JClass *clazz) {
 
     if (aWeightArray != NULL)
     {
-        jfloat* weightArray = aWeightArray ? (jfloat*)aWeightArray->arr_body : NULL;
+        jfloat* weightArray = aWeightArray ? (jfloat*)jarray_body(aWeightArray) : NULL;
         if (weightArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
 
-        m3gGetWeights((M3GMorphingMesh)aHandle, (M3Gfloat *)weightArray, (aWeightArray ? aWeightArray->arr_length : 0));
+        m3gGetWeights((M3GMorphingMesh)aHandle, (M3Gfloat *)weightArray, (aWeightArray ? jarray_length(aWeightArray) : 0));
 
         if (weightArray)
         {
@@ -2659,8 +2659,8 @@ static s32 n_MorphingMesh_ctor(Runtime *runtime, JClass *clazz) {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    int trianglesLen = (aHTriangles ? aHTriangles->arr_length : 0);
-    int targetsLen = (aHTargets ? aHTargets->arr_length : 0);
+    int trianglesLen = (aHTriangles ? jarray_length(aHTriangles) : 0);
+    int targetsLen = (aHTargets ? jarray_length(aHTargets) : 0);
 
     if (trianglesLen == 0 || targetsLen == 0)
     {
@@ -2670,7 +2670,7 @@ static s32 n_MorphingMesh_ctor(Runtime *runtime, JClass *clazz) {
 
     if (aHAppearances != NULL)
     {
-        int appearancesLen = (aHAppearances ? aHAppearances->arr_length : 0);
+        int appearancesLen = (aHAppearances ? jarray_length(aHAppearances) : 0);
         if (appearancesLen < trianglesLen)
         {
             push_long(runtime->stack, (s64)(0));
@@ -2678,14 +2678,14 @@ static s32 n_MorphingMesh_ctor(Runtime *runtime, JClass *clazz) {
         }
     }
 
-    jlong* targets = aHTargets ? (jlong*)aHTargets->arr_body : NULL;
+    jlong* targets = aHTargets ? (jlong*)jarray_body(aHTargets) : NULL;
     if (targets == NULL)
     {
         push_long(runtime->stack, (s64)(0));
         return RUNTIME_STATUS_NORMAL;
     }
 
-    jlong* triangles = aHTriangles ? (jlong*)aHTriangles->arr_body : NULL;
+    jlong* triangles = aHTriangles ? (jlong*)jarray_body(aHTriangles) : NULL;
     if (triangles == NULL)
     {
 
@@ -2696,7 +2696,7 @@ static s32 n_MorphingMesh_ctor(Runtime *runtime, JClass *clazz) {
     jlong* appearances = NULL;
     if (aHAppearances)
     {
-        appearances = aHAppearances ? (s64 *)aHAppearances->arr_body : NULL;
+        appearances = aHAppearances ? (s64 *)jarray_body(aHAppearances) : NULL;
         if (appearances == NULL)
         {
 
@@ -2793,7 +2793,7 @@ static s32 n_Node_getTransformTo(Runtime *runtime, JClass *clazz) {
     jboolean ret = 0;
     if (aDstArray != NULL && aHTarget != 0)
     {
-        jbyte* dstArray = aDstArray ? (jbyte*)aDstArray->arr_body : NULL;
+        jbyte* dstArray = aDstArray ? (jbyte*)jarray_body(aDstArray) : NULL;
         if (dstArray == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -2998,7 +2998,7 @@ static s32 n_Object3D_duplicate(Runtime *runtime, JClass *clazz) {
     jlong* references = NULL;
     if (aHReferences)
     {
-        references = aHReferences ? (s64 *)aHReferences->arr_body : NULL;
+        references = aHReferences ? (s64 *)jarray_body(aHReferences) : NULL;
         if (references == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -3025,14 +3025,14 @@ static s32 n_Object3D_getReferences(Runtime *runtime, JClass *clazz) {
     jlong* references = NULL;
     if (aHReferences)
     {
-        references = aHReferences ? (s64 *)aHReferences->arr_body : NULL;
+        references = aHReferences ? (s64 *)jarray_body(aHReferences) : NULL;
         if (references == NULL)
         {
             push_int(runtime->stack, (s32)(0));
             return RUNTIME_STATUS_NORMAL;
         }
     }
-    jint numReferences = aHReferences ? (aHReferences ? aHReferences->arr_length : 0) : 0;
+    jint numReferences = aHReferences ? (aHReferences ? jarray_length(aHReferences) : 0) : 0;
 
     jint ret = m3gGetReferences((M3GObject)aHObject, (M3Gulong *)references, numReferences);
 
@@ -3224,7 +3224,7 @@ static s32 n_SkinnedMesh_ctor(Runtime *runtime, JClass *clazz) {
     jlong* appearances = NULL;
     if (aHAppearances)
     {
-        appearances = aHAppearances ? (s64 *)aHAppearances->arr_body : NULL;
+        appearances = aHAppearances ? (s64 *)jarray_body(aHAppearances) : NULL;
         if (appearances == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -3235,7 +3235,7 @@ static s32 n_SkinnedMesh_ctor(Runtime *runtime, JClass *clazz) {
     jlong* triangles = NULL;
     if (aHTriangles)
     {
-        triangles = aHTriangles ? (s64 *)aHTriangles->arr_body : NULL;
+        triangles = aHTriangles ? (s64 *)jarray_body(aHTriangles) : NULL;
         if (triangles == NULL)
         {
             if (appearances)
@@ -3245,7 +3245,7 @@ static s32 n_SkinnedMesh_ctor(Runtime *runtime, JClass *clazz) {
             return RUNTIME_STATUS_NORMAL;
         }
     }
-    jint numTriangles = (aHTriangles ? aHTriangles->arr_length : 0);
+    jint numTriangles = (aHTriangles ? jarray_length(aHTriangles) : 0);
     M3GInterface m3g = (M3GInterface) aM3g;
 
     M3GSkinnedMesh ret = m3gCreateSkinnedMesh(m3g,
@@ -3286,7 +3286,7 @@ static s32 n_SkinnedMesh_getBoneTransform(Runtime *runtime, JClass *clazz) {
     jbyte *transform = NULL;
     if (aTransform)
     {
-        transform = aTransform ? (s8 *)aTransform->arr_body : NULL;
+        transform = aTransform ? (s8 *)jarray_body(aTransform) : NULL;
         if (transform == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -3317,7 +3317,7 @@ static s32 n_SkinnedMesh_getBoneVertices(Runtime *runtime, JClass *clazz) {
     /* get indices int array */
     if (aIndices != NULL)
     {
-        indices = aIndices ? (s32 *)aIndices->arr_body : NULL;
+        indices = aIndices ? (s32 *)jarray_body(aIndices) : NULL;
         if (indices == NULL)
         {
             push_int(runtime->stack, (s32)(0));
@@ -3328,7 +3328,7 @@ static s32 n_SkinnedMesh_getBoneVertices(Runtime *runtime, JClass *clazz) {
     /* get weights float array */
     if (aWeights != NULL)
     {
-        weights = aWeights ? (f32 *)aWeights->arr_body : NULL;
+        weights = aWeights ? (f32 *)jarray_body(aWeights) : NULL;
         if (weights == NULL)
         {
             if (indices)
@@ -3631,20 +3631,20 @@ static s32 n_Transform_transformArray(Runtime *runtime, JClass *clazz) {
     s32 aW = localvar_getInt(lv, 4);
 
     // null pointers are never passed
-    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    jfloat* outArray = aOutArray ? (jfloat*)aOutArray->arr_body : NULL;
+    jfloat* outArray = aOutArray ? (jfloat*)jarray_body(aOutArray) : NULL;
     if (outArray == NULL)
     {
 
         return RUNTIME_STATUS_NORMAL;
     }
 
-    int outArrayLen = (aOutArray ? aOutArray->arr_length : 0);
+    int outArrayLen = (aOutArray ? jarray_length(aOutArray) : 0);
 
     m3gTransformArray((M3GVertexArray)aHArray, matrix, (M3Gfloat *)outArray, outArrayLen, (M3Gbool)aW);
     return RUNTIME_STATUS_NORMAL;
@@ -3667,7 +3667,7 @@ static s32 n_Transform_rotateQuat(Runtime *runtime, JClass *clazz) {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
@@ -3688,7 +3688,7 @@ static s32 n_Transform_setIdentity(Runtime *runtime, JClass *clazz) {
     LocalVarItem *lv = runtime->localvar;
     Instance *aMatrix = (Instance *)localvar_getRefer(lv, 0);
 
-    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
@@ -3705,7 +3705,7 @@ static s32 n_Transform_translate(Runtime *runtime, JClass *clazz) {
     f32 aTy = lv[2].fvalue;
     f32 aTz = lv[3].fvalue;
 
-    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
@@ -3727,18 +3727,18 @@ static s32 n_Transform_getMatrix(Runtime *runtime, JClass *clazz) {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    if ((aDstArray ? aDstArray->arr_length : 0) < 16)
+    if ((aDstArray ? jarray_length(aDstArray) : 0) < 16)
     {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    float* dstArray = aDstArray ? (float*)aDstArray->arr_body : NULL;
+    float* dstArray = aDstArray ? (float*)jarray_body(aDstArray) : NULL;
     if (dstArray == NULL)
     {
 
@@ -3756,13 +3756,13 @@ static s32 n_Transform_transformTable(Runtime *runtime, JClass *clazz) {
     Instance *aTableArray = (Instance *)localvar_getRefer(lv, 1);
 
     // null pointers are never passed
-    M3Gfloat * v = aTableArray ? (M3Gfloat *)aTableArray->arr_body : NULL;
+    M3Gfloat * v = aTableArray ? (M3Gfloat *)jarray_body(aTableArray) : NULL;
     if (v == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
     }
-    int tabelArrayLen = (aTableArray ? aTableArray->arr_length : 0);
-    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    int tabelArrayLen = (aTableArray ? jarray_length(aTableArray) : 0);
+    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
 
@@ -3794,7 +3794,7 @@ static s32 n_Transform_scale(Runtime *runtime, JClass *clazz) {
     f32 aSy = lv[2].fvalue;
     f32 aSz = lv[3].fvalue;
 
-    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    M3GMatrix* matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
@@ -3817,20 +3817,20 @@ static s32 n_Transform_mul(Runtime *runtime, JClass *clazz) {
     }
 
     {
-        const M3GMatrix * right = aRightArray ? (const M3GMatrix *)aRightArray->arr_body : NULL;
+        const M3GMatrix * right = aRightArray ? (const M3GMatrix *)jarray_body(aRightArray) : NULL;
         if (right == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
 
-        const M3GMatrix * left = aLeftArray ? (const M3GMatrix *)aLeftArray->arr_body : NULL;
+        const M3GMatrix * left = aLeftArray ? (const M3GMatrix *)jarray_body(aLeftArray) : NULL;
         if (left == NULL)
         {
 
             return RUNTIME_STATUS_NORMAL;
         }
 
-        M3GMatrix * prod = aProdArray ? (M3GMatrix *)aProdArray->arr_body : NULL;
+        M3GMatrix * prod = aProdArray ? (M3GMatrix *)jarray_body(aProdArray) : NULL;
         if (prod == NULL)
         {
 
@@ -3858,18 +3858,18 @@ static s32 n_Transform_setMatrix(Runtime *runtime, JClass *clazz) {
     {
         return RUNTIME_STATUS_NORMAL;
     }
-    if ((aSrcArray ? aSrcArray->arr_length : 0) < 16)
+    if ((aSrcArray ? jarray_length(aSrcArray) : 0) < 16)
     {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    float* srcArray = aSrcArray ? (float*)aSrcArray->arr_body : NULL;
+    float* srcArray = aSrcArray ? (float*)jarray_body(aSrcArray) : NULL;
     if (srcArray == NULL)
     {
 
@@ -3886,7 +3886,7 @@ static s32 n_Transform_transpose(Runtime *runtime, JClass *clazz) {
     Instance *aMatrix = (Instance *)localvar_getRefer(lv, 0);
 
     M3GMatrix tpos;
-    M3GMatrix * matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    M3GMatrix * matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
@@ -3901,7 +3901,7 @@ static s32 n_Transform_invert(Runtime *runtime, JClass *clazz) {
     LocalVarItem *lv = runtime->localvar;
     Instance *aMatrix = (Instance *)localvar_getRefer(lv, 0);
 
-    M3GMatrix * matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    M3GMatrix * matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
@@ -3930,7 +3930,7 @@ static s32 n_Transform_rotate(Runtime *runtime, JClass *clazz) {
         return RUNTIME_STATUS_NORMAL;
     }
 
-    matrix = aMatrix ? (M3GMatrix *)aMatrix->arr_body : NULL;
+    matrix = aMatrix ? (M3GMatrix *)jarray_body(aMatrix) : NULL;
     if (matrix == NULL)
     {
         return RUNTIME_STATUS_NORMAL;
@@ -3961,7 +3961,7 @@ static s32 n_Transformable_getComposite(Runtime *runtime, JClass *clazz) {
 
     if (m3g_validateArray(aDstArray, sizeof(M3GMatrix)))
     {
-        jbyte* dstArray = aDstArray ? (jbyte*)aDstArray->arr_body : NULL;
+        jbyte* dstArray = aDstArray ? (jbyte*)jarray_body(aDstArray) : NULL;
         if (dstArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -3980,7 +3980,7 @@ static s32 n_Transformable_setTransform(Runtime *runtime, JClass *clazz) {
 
     if (aSrcArray != NULL)
     {
-        jbyte* srcArray = aSrcArray ? (jbyte*)aSrcArray->arr_body : NULL;
+        jbyte* srcArray = aSrcArray ? (jbyte*)jarray_body(aSrcArray) : NULL;
         if (srcArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -4043,7 +4043,7 @@ static s32 n_Transformable_getTransform(Runtime *runtime, JClass *clazz) {
 
     if (m3g_validateArray(aDstArray, sizeof(M3GMatrix)))
     {
-        jbyte* dstArray = aDstArray ? (jbyte*)aDstArray->arr_body : NULL;
+        jbyte* dstArray = aDstArray ? (jbyte*)jarray_body(aDstArray) : NULL;
         if (dstArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -4081,7 +4081,7 @@ static s32 n_Transformable_getTranslation(Runtime *runtime, JClass *clazz) {
 
     if (m3g_validateArray((Instance *)aDstArray, 3))
     {
-        jfloat* dstArray = aDstArray ? (jfloat*)aDstArray->arr_body : NULL;
+        jfloat* dstArray = aDstArray ? (jfloat*)jarray_body(aDstArray) : NULL;
         if (dstArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -4099,7 +4099,7 @@ static s32 n_Transformable_getScale(Runtime *runtime, JClass *clazz) {
 
     if (m3g_validateArray((Instance *)aDstArray, 3))
     {
-        jfloat* dstArray = aDstArray ? (jfloat*)aDstArray->arr_body : NULL;
+        jfloat* dstArray = aDstArray ? (jfloat*)jarray_body(aDstArray) : NULL;
         if (dstArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -4117,7 +4117,7 @@ static s32 n_Transformable_getOrientation(Runtime *runtime, JClass *clazz) {
 
     if (m3g_validateArray((Instance *)aDstArray, 4))
     {
-        jfloat* dstArray = aDstArray ? (jfloat*)aDstArray->arr_body : NULL;
+        jfloat* dstArray = aDstArray ? (jfloat*)jarray_body(aDstArray) : NULL;
         if (dstArray == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -4139,14 +4139,14 @@ static s32 n_TriangleStripArray_createImplicit(Runtime *runtime, JClass *clazz) 
     int *lengths = NULL;
     if (aLengthArray)
     {
-        lengths = aLengthArray ? (int *)aLengthArray->arr_body : NULL;
+        lengths = aLengthArray ? (int *)jarray_body(aLengthArray) : NULL;
         if (lengths == NULL)
         {
             push_long(runtime->stack, (s64)(0));
             return RUNTIME_STATUS_NORMAL;
         }
     }
-    int count = aLengthArray != NULL ? (aLengthArray ? aLengthArray->arr_length : 0) : 0;
+    int count = aLengthArray != NULL ? (aLengthArray ? jarray_length(aLengthArray) : 0) : 0;
 
     buffer = m3gCreateImplicitStripBuffer((M3GInterface)aM3g,
                                           count,
@@ -4175,7 +4175,7 @@ static s32 n_TriangleStripArray_createExplicit(Runtime *runtime, JClass *clazz) 
     jint* indices = NULL;
     if (aLengths)
     {
-        lengths = aLengths ? (s32 *)aLengths->arr_body : NULL;
+        lengths = aLengths ? (s32 *)jarray_body(aLengths) : NULL;
         if (lengths == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -4184,7 +4184,7 @@ static s32 n_TriangleStripArray_createExplicit(Runtime *runtime, JClass *clazz) 
     }
     if (aIndices)
     {
-        indices = aIndices ? (s32 *)aIndices->arr_body : NULL;
+        indices = aIndices ? (s32 *)jarray_body(aIndices) : NULL;
         if (indices == NULL)
         {
             if (lengths)
@@ -4197,10 +4197,10 @@ static s32 n_TriangleStripArray_createExplicit(Runtime *runtime, JClass *clazz) 
     }
     buffer = m3gCreateStripBuffer((M3GInterface)aM3g,
                                   M3G_TRIANGLE_STRIPS,
-                                  aLengths != NULL ? (aLengths ? aLengths->arr_length : 0) : 0,
+                                  aLengths != NULL ? (aLengths ? jarray_length(aLengths) : 0) : 0,
                                   (M3Gsizei *)lengths,
                                   M3G_INT,
-                                  aIndices != NULL ? (aIndices ? aIndices->arr_length : 0) : 0,
+                                  aIndices != NULL ? (aIndices ? jarray_length(aIndices) : 0) : 0,
                                   (void *)indices);
 
     if (indices)
@@ -4234,7 +4234,7 @@ static s32 n_TriangleStripArray_getIndices(Runtime *runtime, JClass *clazz) {
 
     if (aIndices)
     {
-        indices = aIndices ? (s32 *)aIndices->arr_body : NULL;
+        indices = aIndices ? (s32 *)jarray_body(aIndices) : NULL;
         if (indices == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
@@ -4260,14 +4260,14 @@ static s32 n_VertexArray_setShort(Runtime *runtime, JClass *clazz) {
     unsigned short *srcData = NULL;
     if (aSrcArray)
     {
-        srcData = aSrcArray ? (unsigned short *)aSrcArray->arr_body : NULL;
+        srcData = aSrcArray ? (unsigned short *)jarray_body(aSrcArray) : NULL;
         if (srcData == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
 
-    srcLength = aSrcArray ? (aSrcArray ? aSrcArray->arr_length : 0) : 0;
+    srcLength = aSrcArray ? (aSrcArray ? jarray_length(aSrcArray) : 0) : 0;
 
     m3gSetVertexArrayElements(
         (M3GVertexArray) aHandle, aFirst, aCount, srcLength, M3G_SHORT, srcData);
@@ -4308,14 +4308,14 @@ static s32 n_VertexArray_setByte(Runtime *runtime, JClass *clazz) {
     unsigned char *srcData = NULL;
     if (aSrcArray)
     {
-        srcData = aSrcArray ? (unsigned char *)aSrcArray->arr_body : NULL;
+        srcData = aSrcArray ? (unsigned char *)jarray_body(aSrcArray) : NULL;
         if (srcData == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
 
-    srcLength = aSrcArray ? (aSrcArray ? aSrcArray->arr_length : 0) : 0;
+    srcLength = aSrcArray ? (aSrcArray ? jarray_length(aSrcArray) : 0) : 0;
 
     if (m3g_validateArray(aSrcArray, aCount))
     {
@@ -4341,14 +4341,14 @@ static s32 n_VertexArray_getByte(Runtime *runtime, JClass *clazz) {
     unsigned char *dstData = NULL;
     if (aSrcArray)
     {
-        dstData = aSrcArray ? (unsigned char *)aSrcArray->arr_body : NULL;
+        dstData = aSrcArray ? (unsigned char *)jarray_body(aSrcArray) : NULL;
         if (dstData == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
 
-    dstLength = aSrcArray ? (aSrcArray ? aSrcArray->arr_length : 0) : 0;
+    dstLength = aSrcArray ? (aSrcArray ? jarray_length(aSrcArray) : 0) : 0;
 
     /*
     * Parameter checking and exception throwing is handled in engine side, thus no
@@ -4375,14 +4375,14 @@ static s32 n_VertexArray_getShort(Runtime *runtime, JClass *clazz) {
     unsigned short *dstData = NULL;
     if (aSrcArray)
     {
-        dstData = aSrcArray ? (unsigned short *)aSrcArray->arr_body : NULL;
+        dstData = aSrcArray ? (unsigned short *)jarray_body(aSrcArray) : NULL;
         if (dstData == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
 
-    dstLength = aSrcArray ? (aSrcArray ? aSrcArray->arr_length : 0) : 0;
+    dstLength = aSrcArray ? (aSrcArray ? jarray_length(aSrcArray) : 0) : 0;
 
     /*
     * Parameter checking and exception throwing is handled in engine side, thus no
@@ -4444,14 +4444,14 @@ static s32 n_VertexBuffer_setTexCoords(Runtime *runtime, JClass *clazz) {
     float *bias = NULL;
     if (aSrcArray)
     {
-        bias = aSrcArray ? (float *)aSrcArray->arr_body : NULL;
+        bias = aSrcArray ? (float *)jarray_body(aSrcArray) : NULL;
         if (bias == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
 
-    biasLength = aSrcArray ? (aSrcArray ? aSrcArray->arr_length : 0) : 0;
+    biasLength = aSrcArray ? (aSrcArray ? jarray_length(aSrcArray) : 0) : 0;
 
     m3gSetTexCoordArray((M3GVertexBuffer)aHBuffer, aTexUnit, (M3GVertexArray)aHArray, aScale, bias, biasLength);
 
@@ -4472,7 +4472,7 @@ static s32 n_VertexBuffer_getArray(Runtime *runtime, JClass *clazz) {
     float *dstData = NULL;
     if (aDstArray)
     {
-        dstData = aDstArray ? (float *)aDstArray->arr_body : NULL;
+        dstData = aDstArray ? (float *)jarray_body(aDstArray) : NULL;
         if (dstData == NULL)
         {
             push_long(runtime->stack, (s64)(0));
@@ -4480,7 +4480,7 @@ static s32 n_VertexBuffer_getArray(Runtime *runtime, JClass *clazz) {
         }
     }
 
-    dstLength = aDstArray ? (aDstArray ? aDstArray->arr_length : 0) : 0;
+    dstLength = aDstArray ? (aDstArray ? jarray_length(aDstArray) : 0) : 0;
 
     jlong ret = (jlong)m3gGetVertexArray((M3GVertexBuffer)aHBuffer, aWhich, dstData, dstLength);
 
@@ -4554,14 +4554,14 @@ static s32 n_VertexBuffer_setVertices(Runtime *runtime, JClass *clazz) {
     float *bias = NULL;
     if (aSrcArray)
     {
-        bias = aSrcArray ? (float *)aSrcArray->arr_body : NULL;
+        bias = aSrcArray ? (float *)jarray_body(aSrcArray) : NULL;
         if (bias == NULL)
         {
             return RUNTIME_STATUS_NORMAL;
         }
     }
 
-    biasLength = aSrcArray ? (aSrcArray ? aSrcArray->arr_length : 0) : 0;
+    biasLength = aSrcArray ? (aSrcArray ? jarray_length(aSrcArray) : 0) : 0;
 
     m3gSetVertexArray((M3GVertexBuffer)aHBuffer, (M3GVertexArray)aHArray, aScale, bias, biasLength);
 

@@ -42,10 +42,10 @@ static inline Instance* m3g_getref(LocalVarItem *lv, int idx) {
 
 /* Array body access */
 static inline void* m3g_arraybody(Instance *arr) {
-    return arr ? arr->arr_body : NULL;
+    return arr ? jarray_body(arr) : NULL;
 }
 static inline s32 m3g_arraylen(Instance *arr) {
-    return arr ? arr->arr_length : 0;
+    return arr ? jarray_length(arr) : 0;
 }
 
 /* Push return values */
